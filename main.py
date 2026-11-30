@@ -29,3 +29,15 @@ print(data["company"])
 
 documents = data["documents"]
 print(f"Antal dokument: {len(documents)}")
+
+counts = {}
+for doc in documents:
+    classification = doc.get("classification", "saknas")
+    if classification in counts:
+        counts[classification] += 1
+    else:
+        counts[classification] = 1
+
+for classification, count in counts.items():
+    print(f"{classification}: {count}")
+        
