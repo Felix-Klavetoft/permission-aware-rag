@@ -34,11 +34,11 @@ def count_by(documents, field):
     counts = {}
     for doc in documents:
         value = doc.get(field, "saknas")
-        if value is not None:
-            counts[value] = counts.get(value, 0) + 1
+        if value is None:
+            value = "saknas"
+        counts[value] = counts.get(value, 0) + 1
     return counts
-count_by(documents, "classification")
-count_by(documents, "department")
+
 
 print("Per klassning:")
 for name, count in count_by(documents, "classification").items():
