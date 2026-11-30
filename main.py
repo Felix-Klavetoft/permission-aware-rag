@@ -47,3 +47,17 @@ for name, count in count_by(documents, "classification").items():
 print("Per avdelning:")
 for name, count in count_by(documents, "department").items():
     print(f"  {name}: {count}")
+
+
+def find_overshared(documents):
+    result = []
+    for doc in documents:
+        classification = doc.get("classification")
+        groups = doc.get("allowed_groups", [])
+        if classification in ("Confidential", "Restricted") and "alla-anstallda" in groups:
+            result.append(doc.get("id"))
+    return result
+
+print("Överdelning (Confidential/Restricted delade med alla-anstallda):")
+for doc_id in find_overshared(documents):
+    print(f"  {doc_id}")
