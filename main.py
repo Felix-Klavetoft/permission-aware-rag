@@ -30,14 +30,20 @@ print(data["company"])
 documents = data["documents"]
 print(f"Antal dokument: {len(documents)}")
 
-counts = {}
-for doc in documents:
-    classification = doc.get("classification", "saknas")
-    if classification in counts:
-        counts[classification] += 1
-    else:
-        counts[classification] = 1
+def count_by(documents, field):
+    counts = {}
+    for doc in documents:
+        value = doc.get(field, "saknas")
+        if value is not None:
+            counts[value] = counts.get(value, 0) + 1
+    return counts
+count_by(documents, "classification")
+count_by(documents, "department")
 
-for classification, count in counts.items():
-    print(f"{classification}: {count}")
-        
+print("Per klassning:")
+for name, count in count_by(documents, "classification").items():
+    print(f"  {name}: {count}")
+
+print("Per avdelning:")
+for name, count in count_by(documents, "department").items():
+    print(f"  {name}: {count}")
