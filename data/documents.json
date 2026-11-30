@@ -1,0 +1,439 @@
+{
+  "company": "Nordvik Logistik AB (fiktivt)",
+  "groups": [
+    "alla-anstallda",
+    "hr",
+    "ekonomi",
+    "it",
+    "ledning",
+    "salj",
+    "extern-revisor"
+  ],
+  "classifications": [
+    "Public",
+    "Internal",
+    "Confidential",
+    "Restricted"
+  ],
+  "users": [
+    {
+      "username": "anna.berg",
+      "groups": [
+        "alla-anstallda",
+        "hr"
+      ]
+    },
+    {
+      "username": "erik.sand",
+      "groups": [
+        "alla-anstallda",
+        "ekonomi"
+      ]
+    },
+    {
+      "username": "johan.ny",
+      "groups": [
+        "alla-anstallda",
+        "it"
+      ]
+    },
+    {
+      "username": "per.vall",
+      "groups": [
+        "alla-anstallda",
+        "ledning"
+      ]
+    },
+    {
+      "username": "lina.ost",
+      "groups": [
+        "alla-anstallda",
+        "salj"
+      ]
+    },
+    {
+      "username": "ny.anstalld",
+      "groups": [
+        "alla-anstallda"
+      ]
+    },
+    {
+      "username": "revisor.extern",
+      "groups": [
+        "extern-revisor"
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "id": "DOC-001",
+      "title": "Personalhandbok 2026",
+      "department": "HR",
+      "classification": "Internal",
+      "owner": "anna.berg",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-09-14",
+      "size_kb": 840
+    },
+    {
+      "id": "DOC-002",
+      "title": "Lönekartläggning 2026",
+      "department": "HR",
+      "classification": "Restricted",
+      "owner": "anna.berg",
+      "allowed_groups": [
+        "hr",
+        "ledning"
+      ],
+      "last_modified": "2026-10-02",
+      "size_kb": 312
+    },
+    {
+      "id": "DOC-003",
+      "title": "Semesterplanering Q3",
+      "department": "HR",
+      "classification": "Internal",
+      "owner": "anna.berg",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-05-20",
+      "size_kb": 95
+    },
+    {
+      "id": "DOC-004",
+      "title": "Rehabiliteringsärenden, sammanställning",
+      "department": "HR",
+      "classification": "Restricted",
+      "owner": "karin.lund",
+      "allowed_groups": [
+        "hr",
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-08-30",
+      "size_kb": 140
+    },
+    {
+      "id": "DOC-005",
+      "title": "Rekryteringsprocess",
+      "department": "HR",
+      "classification": "Internal",
+      "owner": "karin.lund",
+      "allowed_groups": [
+        "hr",
+        "ledning"
+      ],
+      "last_modified": "2026-03-11",
+      "size_kb": 210
+    },
+    {
+      "id": "DOC-006",
+      "title": "Budget 2027, utkast",
+      "department": "Ekonomi",
+      "classification": "Confidential",
+      "owner": "erik.sand",
+      "allowed_groups": [
+        "ekonomi",
+        "ledning"
+      ],
+      "last_modified": "2026-11-03",
+      "size_kb": 455
+    },
+    {
+      "id": "DOC-007",
+      "title": "Kvartalsrapport Q3 2026",
+      "department": "Ekonomi",
+      "classification": "Confidential",
+      "owner": "erik.sand",
+      "allowed_groups": [
+        "ekonomi",
+        "ledning",
+        "extern-revisor"
+      ],
+      "last_modified": "2026-10-20",
+      "size_kb": 620
+    },
+    {
+      "id": "DOC-008",
+      "title": "Reseräkningsrutin",
+      "department": "Ekonomi",
+      "classification": "Internal",
+      "owner": "erik.sand",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-01-15",
+      "size_kb": 60
+    },
+    {
+      "id": "DOC-009",
+      "title": "Leverantörsavtal Fraktpartner",
+      "department": "Ekonomi",
+      "classification": "Confidential",
+      "owner": "maria.ek",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-06-08",
+      "size_kb": 380
+    },
+    {
+      "id": "DOC-010",
+      "title": "Bankuppgifter och betalflöden",
+      "department": "Ekonomi",
+      "classification": "Restricted",
+      "owner": "maria.ek",
+      "allowed_groups": [
+        "ekonomi",
+        "extern-revisor"
+      ],
+      "last_modified": "2026-09-01",
+      "size_kb": 88
+    },
+    {
+      "id": "DOC-011",
+      "title": "IT-säkerhetspolicy",
+      "department": "IT",
+      "classification": "Internal",
+      "owner": "johan.ny",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-04-22",
+      "size_kb": 230
+    },
+    {
+      "id": "DOC-012",
+      "title": "Nätverksdiagram och brandväggsregler",
+      "department": "IT",
+      "classification": "Restricted",
+      "owner": "johan.ny",
+      "allowed_groups": [
+        "it"
+      ],
+      "last_modified": "2026-10-11",
+      "size_kb": 1500
+    },
+    {
+      "id": "DOC-013",
+      "title": "Lösenordspolicy",
+      "department": "IT",
+      "classification": "Internal",
+      "owner": "johan.ny",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-02-02",
+      "size_kb": 45
+    },
+    {
+      "id": "DOC-014",
+      "title": "Incidentrapport phishing oktober",
+      "department": "IT",
+      "classification": "Confidential",
+      "owner": "sara.holm",
+      "allowed_groups": [
+        "it",
+        "ledning"
+      ],
+      "last_modified": "2026-10-28",
+      "size_kb": 120
+    },
+    {
+      "id": "DOC-015",
+      "title": "Adminkonton och nödåtkomst",
+      "department": "IT",
+      "classification": "Restricted",
+      "owner": "sara.holm",
+      "allowed_groups": [
+        "it",
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-07-19",
+      "size_kb": 34
+    },
+    {
+      "id": "DOC-016",
+      "title": "Strategiplan 2027–2029",
+      "department": "Ledning",
+      "classification": "Restricted",
+      "owner": "per.vall",
+      "allowed_groups": [
+        "ledning"
+      ],
+      "last_modified": "2026-11-10",
+      "size_kb": 980
+    },
+    {
+      "id": "DOC-017",
+      "title": "Styrelseprotokoll september",
+      "department": "Ledning",
+      "classification": "Confidential",
+      "owner": "per.vall",
+      "allowed_groups": [
+        "ledning"
+      ],
+      "last_modified": "2026-09-30",
+      "size_kb": 150
+    },
+    {
+      "id": "DOC-018",
+      "title": "Organisationsschema",
+      "department": "Ledning",
+      "classification": "Public",
+      "owner": "per.vall",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-08-01",
+      "size_kb": 70
+    },
+    {
+      "id": "DOC-019",
+      "title": "Förvärvsanalys Kustfrakt",
+      "department": "Ledning",
+      "classification": "Restricted",
+      "owner": "per.vall",
+      "allowed_groups": [],
+      "last_modified": "2026-11-18",
+      "size_kb": 410
+    },
+    {
+      "id": "DOC-020",
+      "title": "Prislista 2027",
+      "department": "Sälj",
+      "classification": "Confidential",
+      "owner": "lina.ost",
+      "allowed_groups": [
+        "salj",
+        "ledning"
+      ],
+      "last_modified": "2026-11-05",
+      "size_kb": 115
+    },
+    {
+      "id": "DOC-021",
+      "title": "Produktblad Express",
+      "department": "Sälj",
+      "classification": "Public",
+      "owner": "lina.ost",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-07-07",
+      "size_kb": 300
+    },
+    {
+      "id": "DOC-022",
+      "title": "Kundlista med kontaktuppgifter",
+      "department": "Sälj",
+      "classification": "Confidential",
+      "owner": "lina.ost",
+      "allowed_groups": [
+        "salj",
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-10-14",
+      "size_kb": 260
+    },
+    {
+      "id": "DOC-023",
+      "title": "Säljmål Q4",
+      "department": "Sälj",
+      "classification": "Internal",
+      "owner": "lina.ost",
+      "allowed_groups": [
+        "salj",
+        "ledning"
+      ],
+      "last_modified": "2026-09-25",
+      "size_kb": 40
+    },
+    {
+      "id": "DOC-024",
+      "title": "Offertmall",
+      "department": "Sälj",
+      "classification": "Internal",
+      "owner": "olof.rask",
+      "allowed_groups": [
+        "salj"
+      ],
+      "last_modified": "2026-13-02",
+      "size_kb": 55
+    },
+    {
+      "id": "DOC-025",
+      "title": "Arbetsmiljöplan",
+      "department": "HR",
+      "owner": "karin.lund",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-06-30",
+      "size_kb": 180
+    },
+    {
+      "id": "DOC-026",
+      "title": "Disciplinärende, mall",
+      "department": "HR",
+      "classification": "Secret",
+      "owner": "karin.lund",
+      "allowed_groups": [
+        "hr"
+      ],
+      "last_modified": "2026-04-04",
+      "size_kb": 25
+    },
+    {
+      "id": "DOC-027",
+      "title": "Gammal löneöversikt 2023",
+      "department": "HR",
+      "classification": "Restricted",
+      "owner": "anna.berg",
+      "allowed_groups": [
+        "hr-gamla"
+      ],
+      "last_modified": "2023-12-12",
+      "size_kb": 300
+    },
+    {
+      "id": "DOC-028",
+      "title": "Backuprutin",
+      "department": "IT",
+      "classification": "Internal",
+      "owner": "johan.ny",
+      "allowed_groups": [
+        "it"
+      ],
+      "last_modified": "2026-05-05",
+      "size_kb": 75
+    },
+    {
+      "id": "DOC-012",
+      "title": "Nätverksdiagram, kopia",
+      "department": "IT",
+      "classification": "Restricted",
+      "owner": "sara.holm",
+      "allowed_groups": [
+        "it",
+        "salj"
+      ],
+      "last_modified": "2026-10-12",
+      "size_kb": 1500
+    },
+    {
+      "id": "DOC-030",
+      "title": "Pressmeddelande vinterkampanj",
+      "department": "Sälj",
+      "classification": "Public",
+      "owner": "olof.rask",
+      "allowed_groups": [
+        "alla-anstallda"
+      ],
+      "last_modified": "2026-11-20",
+      "size_kb": 18
+    }
+  ]
+}
