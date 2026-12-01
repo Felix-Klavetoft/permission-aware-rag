@@ -89,3 +89,21 @@ for doc_id in missing:
 print("Okänd klassning:")
 for doc_id in unknown:
     print(f"  {doc_id}")
+
+
+def find_empty_groups(documents):
+    result = []
+
+    for doc in documents:
+        groups = doc.get("allowed_groups", [])
+        if not groups:
+            result.append(doc.get("id"))
+    return result
+
+allowed_groups = data["groups"]
+
+result = find_empty_groups(documents)
+
+print("Saknar grupp:")
+for doc_id in result:
+    print(f"  {doc_id}")

@@ -13,3 +13,5 @@
 **Varför:** Överdelning av dokument innebär en säkerhetsrisk och delning av känslig information och data. Allt flaggas enligt regel förutom DOC-007 som inte flagats av regel 2, den är "confidental" men delas ändå med group "extern-revisor" - Detta flaggas inte eftersom delaren av dokumentet tillhör "ekonomi"
 
 **Alternativ:** Flagga delning av dokumentet, kan hindra arbetsätt och att relevant data når fram till korrekt mottagare, avväg.
+
+**Tillägg:* Tom sträng i "classification" behandlas som saknas och inte okänd, detta för att vi definierat värdet "none", genom att ge none ett värde så får vi inga osynliga buggar eller att det skippar dokument för att det saknar klassning utan även det returnerar ett läsbart värde.
