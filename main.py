@@ -93,17 +93,27 @@ for doc_id in unknown:
 
 def find_empty_groups(documents):
     result = []
-
     for doc in documents:
         groups = doc.get("allowed_groups", [])
         if not groups:
             result.append(doc.get("id"))
     return result
 
-allowed_groups = data["groups"]
 
-result = find_empty_groups(documents)
+def find_unknown_groups(documents, known_groups):
+    result = []
+    for doc in documents:
+        for group in doc.get("allowed_groups", []):
+            if group not in known_groups:
+                result.append((doc.get("id"), group))
+    return result
 
-print("Saknar grupp:")
-for doc_id in result:
+known_groups = data["groups"]
+
+print("Tom behörighetslista:")
+for doc_id in find_empty_groups(documents):
     print(f"  {doc_id}")
+
+print("Okänd grupp:")
+for doc_id, group in find_unknown_groups(documents, known_groups):
+    print(f"  {doc_id}: {group}")
