@@ -49,15 +49,19 @@ for name, count in count_by(documents, "department").items():
     print(f"  {name}: {count}")
 
 
-def find_overshared(documents):
+def find_shared_with(documents, classifications, group):
     result = []
     for doc in documents:
         classification = doc.get("classification")
         groups = doc.get("allowed_groups", [])
-        if classification in ("Confidential", "Restricted") and "alla-anstallda" in groups:
+        if classification in classifications and group in groups:
             result.append(doc.get("id"))
     return result
 
+
 print("Överdelning (Confidential/Restricted delade med alla-anstallda):")
-for doc_id in find_overshared(documents):
+for doc_id in find_shared_with(documents, ("Confidential", "Restricted"), "alla-anstallda"):
+    print(f"  {doc_id}")
+print("Överdelning (Restricted delade med extern-revisor):")
+for doc_id in find_shared_with(documents, ("Restricted",), "extern-revisor"):
     print(f"  {doc_id}")
