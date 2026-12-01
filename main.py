@@ -65,3 +65,27 @@ for doc_id in find_shared_with(documents, ("Confidential", "Restricted"), "alla-
 print("Överdelning (Restricted delade med extern-revisor):")
 for doc_id in find_shared_with(documents, ("Restricted",), "extern-revisor"):
     print(f"  {doc_id}")
+
+
+def find_classification_issues(documents, allowed):
+    missing = []
+    unknown = []
+    
+    for doc in documents:
+        value = doc.get("classification")
+        if not value:
+            missing.append(doc.get("id"))
+        elif value not in allowed:
+            unknown.append(doc.get("id"))
+    return missing, unknown
+
+allowed_classifications = data["classifications"]
+
+missing, unknown = find_classification_issues(documents, allowed_classifications)
+print("Klassning saknas:")
+for doc_id in missing:
+    print(f"  {doc_id}")
+
+print("Okänd klassning:")
+for doc_id in unknown:
+    print(f"  {doc_id}")
