@@ -160,6 +160,11 @@ def find_user(users, username):
             return user
     return None
 
-user = find_user(data["users"], "per.vall")
-print(user)
-print(find_user(data["users"], "finns.inte"))
+
+def visible_documents(documents, user_groups):
+    result = []
+    for doc in documents:
+        doc_groups = doc.get("allowed_groups", [])
+        if set(user_groups) & set(doc_groups):
+            result.append(doc)
+    return result
