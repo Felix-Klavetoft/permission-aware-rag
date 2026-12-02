@@ -117,3 +117,20 @@ for doc_id in find_empty_groups(documents):
 print("Okänd grupp:")
 for doc_id, group in find_unknown_groups(documents, known_groups):
     print(f"  {doc_id}: {group}")
+
+
+def find_duplicate_ids(documents):
+    counts = count_by(documents, "id")
+    result = []
+
+    for doc_id, count in counts.items():
+        if count > 1:
+            result.append(doc_id)
+
+    return result
+
+duplicates = find_duplicate_ids(documents)
+
+print("Dubblerat ID:")
+for doc_id in duplicates:
+    print(f"  {doc_id}")
