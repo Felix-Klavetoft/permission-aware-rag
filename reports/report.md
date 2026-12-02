@@ -52,6 +52,18 @@ Antal dokument: 30
 ## Datum saknas eller är ogiltigt
 - DOC-024: 2026-13-02
 
+## Chunkning
+Antal chunkar: 90
+
+### Dubblerat chunk-id
+- Inga
+
+### Chunk längre än 600 tecken
+- Inga
+
+### Markör saknas
+- Inga
+
 ## Synliga dokument per användare
 - anna.berg: 16
 - erik.sand: 16

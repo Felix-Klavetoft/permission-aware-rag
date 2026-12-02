@@ -3,6 +3,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from chunking import chunk_all
 from models import load_documents
 
 
@@ -118,6 +119,32 @@ def find_invalid_dates(documents):
     return result
 
 
+def find_chunk_issues(documents, chunks, max_length=600):
+    counts = {}
+    for chunk in chunks:
+        counts[chunk.chunk_id] = counts.get(chunk.chunk_id, 0) + 1
+    duplicates = [chunk_id for chunk_id, count in counts.items() if count > 1]
+
+    too_long = [
+        (chunk.chunk_id, len(chunk.text))
+        for chunk in chunks
+        if len(chunk.text) > max_length
+    ]
+
+    missing_markers = []
+    for position, doc in enumerate(documents):
+        marker = f"NV-{position + 1:02d}"
+        prefix = f"{doc.id}-p{position}-"
+        found = any(
+            chunk.chunk_id.startswith(prefix) and marker in chunk.text
+            for chunk in chunks
+        )
+        if not found:
+            missing_markers.append((doc.id, position, marker))
+
+    return duplicates, too_long, missing_markers
+
+
 def find_user(users, username):
     for user in users:
         if user.get("username") == username:
@@ -227,6 +254,37 @@ def build_report(data):
         f"- {doc_id}: {value if value is not None else 'saknas'}"
         for doc_id, value in invalid_dates or [("Inga", None)]
     )
+
+    lines.append("")
+    lines.append("## Chunkning")
+    try:
+        loaded = load_documents(data)
+    except (ValueError, TypeError) as error:
+        lines.append(f"- Dokumenten kunde inte chunkas: {error}")
+    else:
+        chunks = chunk_all(loaded)
+        duplicates, too_long, missing_markers = find_chunk_issues(loaded, chunks)
+        lines.append(f"Antal chunkar: {len(chunks)}")
+        lines.append("")
+        lines.append("### Dubblerat chunk-id")
+        lines.extend(f"- {chunk_id}" for chunk_id in duplicates or ["Inga"])
+        lines.append("")
+        lines.append("### Chunk längre än 600 tecken")
+        if too_long:
+            lines.extend(
+                f"- {chunk_id}: {length} tecken" for chunk_id, length in too_long
+            )
+        else:
+            lines.append("- Inga")
+        lines.append("")
+        lines.append("### Markör saknas")
+        if missing_markers:
+            lines.extend(
+                f"- {doc_id} (position {position}): {marker}"
+                for doc_id, position, marker in missing_markers
+            )
+        else:
+            lines.append("- Inga")
 
     lines.append("")
     lines.append("## Synliga dokument per användare")

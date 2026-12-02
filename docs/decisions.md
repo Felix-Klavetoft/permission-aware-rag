@@ -39,3 +39,32 @@
 **Datakvalitetsrisk:** DOC-012-kopian har samma ID som originalet, men annan behörighetslista. Rapporten visar ID:t för dubbletten, inte två unika poster, och kan därför inte skilja de två DOC-012 åt. Ett system som slår upp dokument enbart på ID kan också låta kopian skugga originalet eller tvärtom; dubblerat ID och felaktig delning förstärker därmed varandra.
 
 **Avgränsning:** Regeln gäller bara `Restricted`; grupperna jämförs via den uttryckliga mappningen ovan, inte genom att normalisera avdelningsnamn med `lower()`.
+
+## 2026-12-02: Validering av chunk-parametrar
+
+**Beslut:** `size` måste vara större än 0 och `overlap` får inte vara negativt. `overlap` måste dessutom vara mindre än `size`.
+
+**Varför:** Noll eller negativ storlek ger ogiltiga fönster. Negativt överlapp gör steget större än fönstret och lämnar text mellan chunkar. Överlapp som är lika stort som eller större än storleken ger ett noll- eller negativt steg, vilket kan göra att loopen aldrig avslutas.
+
+
+## 2026-12-02: Saknat id i load_documents
+
+**Beslut:** `load_documents` kastar `ValueError` om en post saknar `id` (eller har `None`/tom sträng) och `TypeError` om ett fält har fel typ. Felet anger postens position, t.ex. `documents[3]`. Samma gäller övriga obligatoriska fält (`title`, `department`, `owner`, `size_kb`, `text`). `classification` och `last_modified` får vara `None` (tom sträng blir `None`); `allowed_groups` blir `[]` om det saknas.
+
+**Varför:** `Document.id` är typat som `str` och används som `doc_id` i chunkar. Ett `None` där skulle bryta typlöftet, och flera dokument utan ID skulle inte gå att skilja åt.
+
+**Alternativ:** Hoppa över posten (döljer fel), eller använda `"saknas"` som id (flera dokument skulle få samma id). Båda valdes bort. Rapporten i `main.py` arbetar fortfarande på rådata och räknar saknade ID som `"saknas"` enligt beslutet ovan.
+
+## 2026-12-02: Chunk-id
+
+**Beslut:** `chunk_id` byggs som `{doc.id}-p{position}-c{index}`, t.ex. `DOC-012-p11-c0`. `position` är dokumentets plats i filen (från 0) och `index` är chunkens plats i dokumentet (från 0).
+
+**Varför:** Dokument-ID är inte unikt i datan: DOC-012 finns två gånger, på position 11 och 28, med olika behörighetslistor. Med bara `{doc.id}-c{index}` skulle chunkarna från de två dokumenten få samma ID, och en uppslagning på chunk-id skulle kunna ge fel dokuments text och behörigheter. Positionen gör id:t unikt även när dokument-ID:t är dubblerat.
+
+**Alternativ:** Döpa om dubbletten eller hoppa över den vid chunkning. Valdes bort eftersom felet då skulle döljas; dubbletten flaggas i stället i rapporten under "Dubblerat ID". Positionen ändras om ordningen i filen ändras, så chunk-id:n är stabila bara så länge filen inte sorteras om.
+
+**Kontroll:** Rapporten kontrollerar att alla chunk-id:n är unika, att ingen chunk är längre än 600 tecken och att markören `NV-{position+1:02d}` finns i någon av chunkarna för varje position.
+
+**Begränsning:** Markörkontrollen är kopplad till testdatan, där varje text innehåller `MARKÖR NV-xx`. Med riktiga dokument skulle den alltid rapportera att markören saknas. Den ska flyttas till `check_leaks.py`. Gränsen 600 står dessutom både i `chunk_document` och i `find_chunk_issues`/rubriken; en gemensam konstant `CHUNK_SIZE = 600` ska införas.
+
+**Verifierat larm:** Med `max_length=599` larmar kontrollen för 60 chunkar (30 dokument × 2 fulla chunkar på 600 tecken; den sista chunken är 324–511 tecken), vilket stämmer med förutsägelsen.
