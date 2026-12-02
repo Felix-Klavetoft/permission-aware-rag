@@ -2,6 +2,7 @@ import json
 import sys
 from datetime import date
 
+
 def load_json_file(file_path):
     try:                                   
         with open(file_path, "r", encoding="utf-8") as file:
@@ -134,7 +135,6 @@ duplicates = find_duplicate_ids(documents)
 print("Dubblerat ID:")
 for doc_id in duplicates:
     print(f"  {doc_id}")
-
 
 
 def find_invalid_dates(documents):
