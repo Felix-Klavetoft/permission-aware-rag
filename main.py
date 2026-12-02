@@ -1,6 +1,6 @@
 import json
 import sys
-
+from datetime import date
 
 def load_json_file(file_path):
     try:                                   
@@ -134,3 +134,21 @@ duplicates = find_duplicate_ids(documents)
 print("Dubblerat ID:")
 for doc_id in duplicates:
     print(f"  {doc_id}")
+
+
+
+def find_invalid_dates(documents):
+    result = []
+    for doc in documents:
+        value = doc.get("last_modified")
+        try:
+            date.fromisoformat(value)
+        except (TypeError, ValueError):
+            result.append((doc.get("id"), value))
+    return result
+
+invalid_dates = find_invalid_dates(documents)
+
+print("Datum finns inte:")
+for doc_id, date_value in invalid_dates:
+    print(f"  {doc_id}: ({date_value})")
