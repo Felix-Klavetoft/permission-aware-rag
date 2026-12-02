@@ -1,5 +1,7 @@
 from models import Chunk
 
+CHUNK_SIZE = 600
+
 
 def chunk_text(text, size, overlap):
     if size <= 0 or overlap < 0:
@@ -20,7 +22,7 @@ def chunk_text(text, size, overlap):
     return chunks
 
 
-def chunk_document(doc, position, size=600, overlap=100):
+def chunk_document(doc, position, size=CHUNK_SIZE, overlap=100):
     pieces = chunk_text(doc.text, size, overlap)
     result = []
     for index, piece in enumerate(pieces):

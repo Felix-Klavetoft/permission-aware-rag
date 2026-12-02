@@ -65,6 +65,14 @@
 
 **Kontroll:** Rapporten kontrollerar att alla chunk-id:n är unika, att ingen chunk är längre än 600 tecken och att markören `NV-{position+1:02d}` finns i någon av chunkarna för varje position.
 
-**Begränsning:** Markörkontrollen är kopplad till testdatan, där varje text innehåller `MARKÖR NV-xx`. Med riktiga dokument skulle den alltid rapportera att markören saknas. Den ska flyttas till `check_leaks.py`. Gränsen 600 står dessutom både i `chunk_document` och i `find_chunk_issues`/rubriken; en gemensam konstant `CHUNK_SIZE = 600` ska införas.
+**Begränsning:** Markörkontrollen är kopplad till testdatan, där varje text innehåller `MARKÖR NV-xx`. Med riktiga dokument skulle den alltid rapportera att markören saknas. Den ska flyttas till `check_leaks.py`. Gränsen 600 finns som konstanten `CHUNK_SIZE` i `chunking.py` och används som standardvärde i `chunk_document` och `find_chunk_issues` samt i rapportrubriken.
 
 **Verifierat larm:** Med `max_length=599` larmar kontrollen för 60 chunkar (30 dokument × 2 fulla chunkar på 600 tecken; den sista chunken är 324–511 tecken), vilket stämmer med förutsägelsen.
+
+## 2026-12-02: Behörighet och sökning i chunkar
+
+**Tom behörighetslista:** En chunk med tom `allowed_groups` är osynlig för alla, eftersom mängdsnittet med användarens grupper blir tomt. Det är ett säkerhetsbeslut, inte en bieffekt: ett dokument som saknar uttalad behörighet ska stängas, inte öppnas. DOC-019 har tom lista och syns därför inte för någon, inte ens för en användare med alla grupper. Det flaggas fortfarande i rapporten under "Tom behörighetslista".
+
+**Behörighet före sökning:** Filtrering på behörighet sker före sökningen, via `search_for_user` i `retrieval.py`. `search_chunks` får aldrig anropas direkt med alla chunkar när en användare söker; `search_for_user` är det enda stället CLI:t anropar. Därmed är ordningen inbyggd i koden och inget som måste kommas ihåg.
+
+**Titelsökning ersätts:** Den gamla titelsökningen i `main.py` (`search_titles`) ersätts av chunk-sökning i CLI:t. Funktionen får ligga kvar oanvänd tills vidare.

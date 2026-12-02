@@ -1,10 +1,12 @@
+import argparse
 import json
 import sys
 from datetime import date
 from pathlib import Path
 
-from chunking import chunk_all
+from chunking import CHUNK_SIZE, chunk_all
 from models import load_documents
+from retrieval import search_for_user
 
 
 def load_json_file(file_path):
@@ -19,18 +21,6 @@ def load_json_file(file_path):
         print(f"Filen '{file_path}' är inte en giltig JSON-fil.", file=sys.stderr)   
         return None
 
-                                           
-if len(sys.argv) < 2:
-    print("Användning: uv run main.py <sökväg till json-fil>", file=sys.stderr)   
-    sys.exit(1)
-
-file_path = sys.argv[1]
-data = load_json_file(file_path)
-
-if data is None:
-    sys.exit(1)
-
-documents = data["documents"]
 
 def count_by(documents, field):
     counts = {}
@@ -119,7 +109,7 @@ def find_invalid_dates(documents):
     return result
 
 
-def find_chunk_issues(documents, chunks, max_length=600):
+def find_chunk_issues(documents, chunks, max_length=CHUNK_SIZE):
     counts = {}
     for chunk in chunks:
         counts[chunk.chunk_id] = counts.get(chunk.chunk_id, 0) + 1
@@ -269,7 +259,7 @@ def build_report(data):
         lines.append("### Dubblerat chunk-id")
         lines.extend(f"- {chunk_id}" for chunk_id in duplicates or ["Inga"])
         lines.append("")
-        lines.append("### Chunk längre än 600 tecken")
+        lines.append(f"### Chunk längre än {CHUNK_SIZE} tecken")
         if too_long:
             lines.extend(
                 f"- {chunk_id}: {length} tecken" for chunk_id, length in too_long
@@ -295,25 +285,34 @@ def build_report(data):
     return lines
 
 
-if len(sys.argv) >= 3:
-    username = sys.argv[2]
-    user = find_user(data["users"], username)
+parser = argparse.ArgumentParser(description="Rapport och sökning i dokument.")
+parser.add_argument("file", help="sökväg till json-fil")
+subparsers = parser.add_subparsers(dest="command")
+search_parser = subparsers.add_parser("search", help="sök i chunkar som en användare")
+search_parser.add_argument("--user", required=True, help="användarnamn")
+search_parser.add_argument("--query", required=True, help="sökord")
+args = parser.parse_args()
 
+data = load_json_file(args.file)
+if data is None:
+    sys.exit(1)
+
+if args.command == "search":
+    user = find_user(data["users"], args.user)
     if user is None:
-        print(f"Okänd användare: {username}", file=sys.stderr)
+        print(f"Okänd användare: {args.user}", file=sys.stderr)
         sys.exit(1)
 
-    visible = visible_documents(documents, user["groups"])
-    if len(sys.argv) >= 4:
-        results = search_titles(visible, sys.argv[3])
-    else:
-        results = visible
+    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError) as error:
+        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
+        sys.exit(1)
 
-    if not results:
-        print("Inga träffar.")
-    else:
-        for doc in results:
-            print(doc.get("id"))
+    results = search_for_user(chunks, user.get("groups", []), args.query)
+    for chunk in results:
+        print(chunk.chunk_id)
+    print(f"{len(results)} träffar")
 else:
     lines = build_report(data)
     text = "\n".join(lines)
@@ -322,4 +321,3 @@ else:
     Path("reports").mkdir(exist_ok=True)
     with open("reports/report.md", "w", encoding="utf-8") as file:
         file.write(text)
-
