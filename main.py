@@ -3,6 +3,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from models import load_documents
+
 
 def load_json_file(file_path):
     try:                                   
@@ -262,3 +264,4 @@ else:
     Path("reports").mkdir(exist_ok=True)
     with open("reports/report.md", "w", encoding="utf-8") as file:
         file.write(text)
+
