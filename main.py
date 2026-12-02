@@ -168,3 +168,34 @@ def visible_documents(documents, user_groups):
         if set(user_groups) & set(doc_groups):
             result.append(doc)
     return result
+
+
+def search_titles(documents, query):
+    result = []
+    for doc in documents:
+        title = doc.get("title", "")
+        if query.casefold() in title.casefold():
+            result.append(doc)
+    return result
+
+if len(sys.argv) >= 3:
+    username = sys.argv[2]
+    user = find_user(data["users"], username)
+
+    if user is None:
+        print(f"Okänd användare: {username}", file=sys.stderr)
+        sys.exit(1)
+
+    visible = visible_documents(documents, user["groups"])
+
+    if len(sys.argv) >= 4:
+        query = sys.argv[3]
+        results = search_titles(visible, query)
+    else:
+        results = visible
+
+    if not results:
+        print("Inga träffar.")
+    else:
+        for doc in results:
+            print(doc.get("id"))
