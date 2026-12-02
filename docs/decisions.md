@@ -14,4 +14,8 @@
 
 **Alternativ:** Flagga delning av dokumentet, kan hindra arbetsätt och att relevant data når fram till korrekt mottagare, avväg.
 
-**Tillägg:* Tom sträng i "classification" behandlas som saknas och inte okänd, detta för att vi definierat värdet "none", genom att ge none ett värde så får vi inga osynliga buggar eller att det skippar dokument för att det saknar klassning utan även det returnerar ett läsbart värde.
+**Tillägg:** Tom sträng i "classification" behandlas som saknas och inte okänd, detta för att vi definierat värdet "none", genom att ge none ett värde så får vi inga osynliga buggar eller att det skippar dokument för att det saknar klassning utan även det returnerar ett läsbart värde.
+
+## 2026-12-02: Find_duplicate_id / find_missing_id / find_invalid_dates / find_empty_groups
+
+**Logg:** 

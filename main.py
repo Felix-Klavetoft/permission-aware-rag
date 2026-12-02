@@ -152,3 +152,14 @@ invalid_dates = find_invalid_dates(documents)
 print("Datum finns inte:")
 for doc_id, date_value in invalid_dates:
     print(f"  {doc_id}: ({date_value})")
+
+
+def find_user(users, username):
+    for user in users:
+        if user.get("username") == username:
+            return user
+    return None
+
+user = find_user(data["users"], "per.vall")
+print(user)
+print(find_user(data["users"], "finns.inte"))
