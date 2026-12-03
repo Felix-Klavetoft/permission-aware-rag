@@ -76,3 +76,27 @@
 **Behörighet före sökning:** Filtrering på behörighet sker före sökningen, via `search_for_user` i `retrieval.py`. `search_chunks` får aldrig anropas direkt med alla chunkar när en användare söker; `search_for_user` är det enda stället CLI:t anropar. Därmed är ordningen inbyggd i koden och inget som måste kommas ihåg.
 
 **Titelsökning ersätts:** Den gamla titelsökningen i `main.py` (`search_titles`) ersätts av chunk-sökning i CLI:t. Funktionen får ligga kvar oanvänd tills vidare.
+
+## 2026-12-03: Läckagetest (check_leaks.py)
+
+**Beslut:** `expected_markers` räknar facit från dokumenten (`doc.allowed_groups` och positionen i filen), inte från chunkarna. `found_markers` söker `"NV-"` via `search_for_user`, samma ingång som CLI:t.
+
+**Varför dokumenten:** Facit och det som testas måste ha olika källor. Räknades facit från chunkarna skulle ett fel i chunk-flödet, till exempel att en chunk får fel `allowed_groups` eller att en chunk tappas, finnas i båda leden och ta ut sig självt. Dokumenten är källan som chunkarna byggs från, så de är det oberoende facit som chunkning, filtrering och sökning ska stämma mot.
+
+**Hårdkodat facit:** `VERIFIED` innehåller mänskligt verifierade förväntningar för fyra användare. `expected_markers` är också kod och kan ha samma fel som sökflödet, till exempel en felaktig hantering av grupper. Då stämmer de två överens och den första kontrollen ser inget. Det hårdkodade facit beror inte på någon kod och fångar sådana gemensamma fel.
+
+**Varför de fyra:** De täcker de fall där fel gör mest skada eller syns tydligast:
+- `ny.anstalld` (bara `alla-anstallda`): exakt lista, NV-01, 03, 04, 08, 09, 11, 13, 15, 18, 21, 22, 25, 30. Det är grundnivån som alla användare har.
+- `revisor.extern`: exakt lista, NV-07 och NV-10. Det är en extern användare där varje extra träff är en läcka utanför organisationen.
+- `lina.ost`: ser NV-29 men inte NV-12. Det låser fast att de två DOC-012 hålls isär: kopian är delad med `salj`, originalet inte.
+- `johan.ny`: ser både NV-12 och NV-29. IT ska se båda kopiorna.
+
+Facit för hela listan av alla användare valdes bort eftersom varje lista måste verifieras för hand och underhållas när datan ändras.
+
+**Kontroll:** Om facit nämner en användare som inte finns i datan blir det FEL, så att ett felstavat namn inte gör att kontrollen tyst hoppas över.
+
+**Verifierat larm:**
+- Med `visible_chunks` tillfälligt ändrad till att returnera alla chunkar läckte 17 markörer för `ny.anstalld` (30 − 13) och 28 för `revisor.extern` (30 − 2), vilket stämmer med förutsägelsen. Alla användare fick FEL och skriptet avslutades med exit 1.
+- När alla användare tillfälligt fick gruppen `it`, både i sökningen och i `expected_markers`, sågs inget fel av den första kontrollen. Facit larmade för `lina.ost`, `ny.anstalld` och `revisor.extern`.
+
+**Begränsning:** Facit skyddar bara de fyra användarna. I testet med gruppen `it` fick `anna.berg`, `erik.sand` och `per.vall` OK trots läckage. Testet kontrollerar dessutom att koden följer behörigheterna i datan, inte att behörigheterna är rätt satta. `lina.ost` får därför OK fast kopian av DOC-012 av misstag är delad med `salj`; det felet flaggas i rapporten och måste rättas i källsystemet.
