@@ -7,7 +7,10 @@ authors = [
     { name = "Felix Klavetoft", email = "362084852+Felix-Klavetoft@users.noreply.github.com" }
 ]
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "httpx>=0.29.0",
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
 permission-aware-rag = "permission_aware_rag:main"

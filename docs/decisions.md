@@ -100,3 +100,18 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 - När alla användare tillfälligt fick gruppen `it`, både i sökningen och i `expected_markers`, sågs inget fel av den första kontrollen. Facit larmade för `lina.ost`, `ny.anstalld` och `revisor.extern`.
 
 **Begränsning:** Facit skyddar bara de fyra användarna. I testet med gruppen `it` fick `anna.berg`, `erik.sand` och `per.vall` OK trots läckage. Testet kontrollerar dessutom att koden följer behörigheterna i datan, inte att behörigheterna är rätt satta. `lina.ost` får därför OK fast kopian av DOC-012 av misstag är delad med `salj`; det felet flaggas i rapporten och måste rättas i källsystemet.
+
+## 2026-12-03: Embeddings-leverantör
+
+**Beslut:** Embeddings görs med OpenAI `text-embedding-3-small` via `POST https://api.openai.com/v1/embeddings`. Nyckeln ligger i `.env` som `OPENAI_API_KEY`.
+
+**Varför:**
+- **Pris:** 0,02 USD per miljon tokens. Hela testdatan (30 dokument) kostar en bråkdel av ett öre att bädda in.
+- **Samma modell senare:** samma modellfamilj finns i Azure OpenAI. Dimensionen är densamma där, så sparade vektorer behöver inte byggas om ifall leverantören byts.
+- **Dimension och längd:** varje embedding har 1 536 dimensioner och indata får vara upp till 8 192 tokens. Våra chunkar är högst 600 tecken och ligger långt under gränsen.
+
+**Nackdel:** ännu en leverantör att hålla koll på, med egen nyckel, egen fakturering och eget felformat, utöver Anthropic för LLM-anropen.
+
+**Skydd mot kostnader:** nyckeln skapas i ett eget OpenAI-projekt där bara `text-embedding-3-small` är tillåten och anropstakten är begränsad till 100 RPM. En nyckel som läcker eller en loop som skenar kan därför inte använda dyrare modeller. Projektet har dessutom ett hårt utgiftstak ("Enforce a hard limit"). Utan det reglaget skickar OpenAI bara varningar och stoppar inga anrop. Spärren slår inte till direkt, så förbrukningen kan gå något över taket innan anropen stoppas.
+
+**Kontroll:** ett provanrop skickade två strängar och fick status 200, två element i `data` och 1 536 flyttal per embedding, vilket stämde med förutsägelsen. Med ogiltig nyckel blev svaret 401 med `code: invalid_api_key`. Felmeddelandet upprepar nyckeln (`Incorrect API key provided: ...`), så felbodyn får inte loggas rakt av.
