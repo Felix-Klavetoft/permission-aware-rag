@@ -5,12 +5,25 @@ import time
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
-CACHE_PATH = Path(".cache") / "embeddings.json"
+# Relativt till filen, inte arbetskatalogen: annars skapas en ny cache
+# (utanför .gitignore) när main.py körs från en annan mapp.
+CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 BATCH_SIZE = 32
+
+# 429-koder för slut på kredit, kvot eller utgiftstak. Ett nytt försök hjälper
+# inte, till skillnad från vanlig rate limit (429 utan kod eller med slow_down).
+PERMANENT_429_CODES = {
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+}
 
 
 class EmbeddingItem(BaseModel):
@@ -54,12 +67,23 @@ def embed_texts(texts, api_key, model=EMBEDDING_MODEL, max_attempts=3, timeout=3
             last_failure = type(error).__name__
         else:
             status = response.status_code
+            code = _error_code(response) if status >= 400 else None
+            if status == 429 and code in PERMANENT_429_CODES:
+                raise EmbeddingError(f"status {status}, kod {code}")
             if status == 429 or status >= 500:
-                last_failure = f"status {status}, kod {_error_code(response)}"
+                last_failure = f"status {status}, kod {code}"
             elif status >= 400:
-                raise EmbeddingError(f"status {status}, kod {_error_code(response)}")
+                raise EmbeddingError(f"status {status}, kod {code}")
             else:
-                parsed = EmbeddingResponse.model_validate(response.json())
+                # Kort egen text: ValidationError innehåller delar av svaret.
+                try:
+                    parsed = EmbeddingResponse.model_validate(response.json())
+                except ValidationError as error:  # före ValueError: den är en underklass
+                    raise EmbeddingError(
+                        f"status {status}, svaret hade fel form ({error.error_count()} fel)"
+                    ) from None
+                except ValueError:
+                    raise EmbeddingError(f"status {status}, svaret var inte JSON") from None
                 if len(parsed.data) != len(texts):
                     raise EmbeddingError(
                         f"fick {len(parsed.data)} vektorer för {len(texts)} texter"
