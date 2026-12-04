@@ -13,3 +13,6 @@ wheels/
 # Hemligheter och lokalt kladd
 .env
 scratch/
+
+# Härledd data (vektorer från alla chunks, även Restricted)
+.cache/

@@ -1,10 +1,14 @@
 import argparse
 import json
+import os
 import sys
 from datetime import date
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from chunking import CHUNK_SIZE, chunk_all
+from embeddings import CACHE_PATH, EMBEDDING_MODEL, EmbeddingError, embed_with_cache
 from models import load_documents
 from retrieval import search_for_user
 
@@ -291,6 +295,7 @@ subparsers = parser.add_subparsers(dest="command")
 search_parser = subparsers.add_parser("search", help="sök i chunkar som en användare")
 search_parser.add_argument("--user", required=True, help="användarnamn")
 search_parser.add_argument("--query", required=True, help="sökord")
+subparsers.add_parser("embed", help="bädda in alla chunkar, med cache i .cache/")
 args = parser.parse_args()
 
 data = load_json_file(args.file)
@@ -313,6 +318,33 @@ if args.command == "search":
     for chunk in results:
         print(chunk.chunk_id)
     print(f"{len(results)} träffar")
+elif args.command == "embed":
+    load_dotenv()
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        print("OPENAI_API_KEY saknas i miljön eller .env", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError) as error:
+        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        vectors, stats = embed_with_cache([chunk.text for chunk in chunks], api_key)
+    except EmbeddingError as error:
+        print(f"Embedding misslyckades: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    dimensions = sorted({len(vector) for vector in vectors})
+    print(f"Modell: {EMBEDDING_MODEL}")
+    print(f"Chunkar: {len(chunks)}")
+    print(f"Träffar i cache: {stats['hits']}")
+    print(f"Nya embeddings: {stats['misses']}")
+    print(f"Tokens: {stats['tokens']}")
+    print(f"Dimensioner: {', '.join(str(d) for d in dimensions)}")
+    print(f"Cache: {CACHE_PATH}")
 else:
     lines = build_report(data)
     text = "\n".join(lines)
