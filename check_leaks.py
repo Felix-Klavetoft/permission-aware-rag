@@ -1,10 +1,14 @@
 import json
+import os
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from chunking import chunk_all
+from embeddings import EmbeddingError, embed_texts
 from models import load_documents
-from retrieval import search_for_user
+from retrieval import build_index, search_for_user, semantic_search
 
 DATA_FILE = Path(__file__).parent / "data" / "documents.json"
 MARKER_COUNT = 30
@@ -45,6 +49,40 @@ def expected_markers(documents, user_groups):
     return expected
 
 
+def allowed_prefixes(documents, user_groups):
+    """Chunk-id-prefix för dokument som användaren får se, räknat från dokumenten.
+
+    Medvetet inte visible_chunks: facit och det som testas måste ha olika källor,
+    annars tar ett fel i filtret ut sig självt.
+    """
+    groups = set(user_groups)
+    return {
+        f"{doc.id}-p{position}-"
+        for position, doc in enumerate(documents)
+        if groups & set(doc.allowed_groups)
+    }
+
+
+def semantic_errors(documents, chunks, index, query_vectors, user_groups):
+    """Kör varje fråga med top_k = alla chunkar och jämför mot dokumentens facit."""
+    prefixes = allowed_prefixes(documents, user_groups)
+    returned = set()
+    for query_vector in query_vectors:
+        for _score, chunk in semantic_search(
+            chunks, index, user_groups, query_vector, top_k=len(chunks)
+        ):
+            returned.add(chunk.chunk_id)
+    leaked = sorted(
+        chunk_id for chunk_id in returned
+        if not any(chunk_id.startswith(prefix) for prefix in prefixes)
+    )
+    missing = sorted(
+        prefix.rstrip("-") for prefix in prefixes
+        if not any(chunk_id.startswith(prefix) for chunk_id in returned)
+    )
+    return returned, leaked, missing
+
+
 def verified_errors(username, found):
     """Jämför det faktiskt hittade mot det hårdkodade facit."""
     rule = VERIFIED.get(username)
@@ -73,6 +111,19 @@ def main():
     documents = load_documents(data)
     chunks = chunk_all(documents)
 
+    # Semantisk kontroll: alla titlar som frågor, i en enda batch.
+    load_dotenv(Path(__file__).parent / ".env")
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        print("FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras")
+        sys.exit(1)
+    try:
+        index = build_index(chunks, api_key)
+        query_vectors, _tokens = embed_texts([doc.title for doc in documents], api_key)
+    except EmbeddingError as error:
+        print(f"FEL embedding misslyckades: {error}")
+        sys.exit(1)
+
     any_error = False
     for user in data["users"]:
         username = user["username"]
@@ -83,8 +134,11 @@ def main():
         missing = sorted(expected - found)
 
         facit = verified_errors(username, found)
+        returned, sem_leaked, sem_missing = semantic_errors(
+            documents, chunks, index, query_vectors, groups
+        )
 
-        if leaked or missing or facit:
+        if leaked or missing or facit or sem_leaked or sem_missing:
             any_error = True
             print(f"FEL {username}")
             if leaked:
@@ -93,8 +147,15 @@ def main():
                 print(f"  ser för lite:   {', '.join(missing)}")
             for line in facit:
                 print(f"  {line}")
+            if sem_leaked:
+                print(f"  semantiskt läckage: {len(sem_leaked)} chunkar, t.ex. {', '.join(sem_leaked[:3])}")
+            if sem_missing:
+                print(f"  semantiskt saknas:  {', '.join(sem_missing)}")
         else:
-            print(f"OK  {username} ({len(found)} markörer)")
+            print(
+                f"OK  {username} ({len(found)} markörer, "
+                f"{len(returned)} chunkar via {len(query_vectors)} frågor)"
+            )
 
     unknown = sorted(set(VERIFIED) - {user["username"] for user in data["users"]})
     if unknown:

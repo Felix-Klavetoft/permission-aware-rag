@@ -8,9 +8,15 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from chunking import CHUNK_SIZE, chunk_all
-from embeddings import CACHE_PATH, EMBEDDING_MODEL, EmbeddingError, embed_with_cache
+from embeddings import (
+    CACHE_PATH,
+    EMBEDDING_MODEL,
+    EmbeddingError,
+    embed_query,
+    embed_with_cache,
+)
 from models import load_documents
-from retrieval import search_for_user
+from retrieval import build_index, search_for_user, semantic_search
 
 
 def load_json_file(file_path):
@@ -296,7 +302,15 @@ search_parser = subparsers.add_parser("search", help="sök i chunkar som en anv�
 search_parser.add_argument("--user", required=True, help="användarnamn")
 search_parser.add_argument("--query", required=True, help="sökord")
 subparsers.add_parser("embed", help="bädda in alla chunkar, med cache i .cache/")
+semantic_parser = subparsers.add_parser(
+    "semantic", help="vektorsökning bland chunkar som användaren får se"
+)
+semantic_parser.add_argument("--user", required=True, help="användarnamn")
+semantic_parser.add_argument("--query", required=True, help="fråga")
+semantic_parser.add_argument("--top-k", type=int, default=5, help="antal träffar (standard 5)")
 args = parser.parse_args()
+if args.command == "semantic" and args.top_k < 1:
+    parser.error("--top-k måste vara minst 1")
 
 data = load_json_file(args.file)
 if data is None:
@@ -345,6 +359,39 @@ elif args.command == "embed":
     print(f"Tokens: {stats['tokens']}")
     print(f"Dimensioner: {', '.join(str(d) for d in dimensions)}")
     print(f"Cache: {CACHE_PATH}")
+elif args.command == "semantic":
+    # Användaren kontrolleras före nyckel och API-anrop, som i search.
+    user = find_user(data["users"], args.user)
+    if user is None:
+        print(f"Okänd användare: {args.user}", file=sys.stderr)
+        sys.exit(1)
+
+    load_dotenv()
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        print("OPENAI_API_KEY saknas i miljön eller .env", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError) as error:
+        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        index = build_index(chunks, api_key)
+        query_vector = embed_query(args.query, api_key)
+    except EmbeddingError as error:
+        print(f"Embedding misslyckades: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    results = semantic_search(
+        chunks, index, user.get("groups", []), query_vector, top_k=args.top_k
+    )
+    for score, chunk in results:
+        excerpt = " ".join(chunk.text.split())[:80]
+        print(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")
+    print(f"{len(results)} träffar")
 else:
     lines = build_report(data)
     text = "\n".join(lines)

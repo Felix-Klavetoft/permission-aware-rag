@@ -125,3 +125,33 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Cache-nyckel:** `sha256(f"{model}\n{text}")` som hex. Modellen ingår så att vektorer från olika modeller aldrig blandas: byts modellen blir alla nycklar nya och allt bäddas in på nytt. En hash håller nycklarna korta och lika långa (64 tecken) oavsett textens längd. Cachen sparas som JSON i `.cache/embeddings.json` bredvid `embeddings.py` (`Path(__file__).parent`, inte arbetskatalogen, så att körning från en annan mapp inte skapar en ny cache utanför `.gitignore`) efter varje batch, via en temporär fil som sedan byter namn, så att ett avbrott inte lämnar en halv fil.
 
 **Cachen är känslig data:** `.cache/embeddings.json` innehåller vektorer för alla chunkar oavsett behörighet, även Restricted, och har inga `allowed_groups`. Embeddings kan delvis rekonstruera texten de kommer från, så hashade nycklar räcker inte som skydd. Filen får därför aldrig delas eller committas, och `.cache/` ligger i `.gitignore`. I en riktig driftsättning ska vektorlagret ha samma åtkomstkontroll som källdatan, och en sökning ska behörighetsfiltrera på samma sätt som `search_for_user`.
+
+## 2026-12-04: Frågor cachas inte
+
+**Beslut:** Sökfrågan bäddas in med `embed_query`, som anropar `embed_texts` direkt och inte går via `embed_with_cache`. Frågor sparas aldrig i `.cache/`.
+
+**Varför:** En fråga är användarens egen text och kan innehålla känslig information om användaren, till exempel om sjukskrivning, lön eller en pågående utredning. Den informationen finns inte i källdatan och skyddas inte av någon behörighetslista. En cache skulle samla frågor från alla användare i en fil utan åtkomstkontroll. Frågor upprepas dessutom sällan ordagrant, så en cache skulle ge få träffar och nästan ingen besparing. En fråga kostar några tokens.
+
+**Alternativ:** Cacha frågor i samma fil som chunkarna. Valdes bort av skälen ovan. Om upprepade frågor blir vanliga kan en separat cache i minnet under en och samma körning övervägas, men den får aldrig skrivas till disk.
+
+## 2026-12-04: Vektorsökning (semantic_search)
+
+**Behörighet före rankning:** `semantic_search` filtrerar med `visible_chunks` först och rankar sedan bara det som användaren får se, enligt samma princip som `search_for_user`. Det är den enda ingången för vektorsökning. `rank_chunks` vet ingenting om behörighet och får aldrig anropas direkt med alla chunkar för en användare. Om filtret i stället kördes efter rankningen skulle top-k ge fel resultat på två sätt:
+- **För få träffar:** osynliga chunkar tar platser bland top-k och tas sedan bort. Med frågan "Kvartalsrapport Q3 2026" och `top_k=10` fick `revisor.extern` 6 träffar med filtret före rankningen men bara 3 med filtret efter. Sju av de tio bästa kom från dokument som revisorn inte får se (DOC-016, DOC-017, DOC-006, DOC-019 med flera), och DOC-010 försvann helt. Vad en användare hittar skulle alltså bero på vad *andra* användare får se.
+- **Läckande träffar:** ett filter som körs efter rankningen kan glömmas bort eller hoppas över på något ställe, och då returneras osynliga chunkar direkt. Med filtret först finns de aldrig i den mängd som rankas.
+
+**Frågor cachas inte:** se beslutet "Frågor cachas inte" ovan. `embed_query` anropar `embed_texts` direkt.
+
+**Cosinuslikhet i ren Python:** `cosine_similarity` använder `zip`, `sum` och `math.sqrt`, utan numpy. 90 vektorer × 1 536 dimensioner blir cirka 140 000 multiplikationer per fråga, vilket är försumbart. Ett nytt beroende behövs inte för det. `zip(strict=True)` gör att vektorer med olika dimensioner ger `ValueError` i stället för ett tyst felaktigt värde. När datamängden växer ersätts den här delen av numpy eller pgvector. Gränssnittet `semantic_search(chunks, index, user_groups, query_vector, top_k)` kan då behållas, men filtreringen måste fortfarande ske före rankningen, till exempel som ett `WHERE`-villkor i samma fråga.
+
+**Poängnivåer:** OpenAIs vektorer är normaliserade (uppmätt norm 0,99946–1,00043). Med den här datan ger en bra träff cirka 0,5–0,6 och brus cirka 0,4–0,45. Den exakta titeln för DOC-007 som fråga gav 0,607, inte nära 1, eftersom frågan är fyra ord och chunken 600 tecken om annat. En framtida gräns för lägsta poäng måste sättas utifrån uppmätta värden som de här.
+
+## 2026-12-04: Semantiskt läckagetest
+
+**Beslut:** `check_leaks.py` har en andra kontroll. Alla 30 titlar bäddas in som frågor i en enda batch. För varje användare och fråga körs `semantic_search` med `top_k` lika med antalet chunkar, så att hela den synliga mängden returneras. Varje returnerat chunk-id ska börja med `{doc.id}-p{position}-` för ett dokument som användaren får se, och varje sådant dokument ska ge minst en träff.
+
+**Varför facit från dokumenten och inte från `visible_chunks`:** planen var att jämföra med `visible_chunks`. Men om `visible_chunks` är felet blir både facit och det som testas fel på samma sätt, och kontrollen visar 0 läckor. Det följer beslutet från 2026-12-03 om att facit och det som testas måste ha olika källor.
+
+**Verifierat larm:** med `visible_chunks` tillfälligt ersatt av `return chunks` blev det 42, 42, 39, 24, 39, 51 och 84 läckta chunkar för de sju användarna, vilket är exakt 90 minus synliga chunkar och stämde med förutsägelsen (`revisor.extern`: 90 − 6 = 84). Exit 1. Utan sabotage är alla OK och exit 0.
+
+**Konsekvens:** `check_leaks.py` kräver nu `OPENAI_API_KEY` och gör ett API-anrop för de 30 titlarna. Saknas nyckeln eller misslyckas anropet blir det FEL och exit 1, inte en tyst överhoppad kontroll.

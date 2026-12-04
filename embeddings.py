@@ -99,6 +99,14 @@ def embed_texts(texts, api_key, model=EMBEDDING_MODEL, max_attempts=3, timeout=3
     raise EmbeddingError(f"gav upp efter {max_attempts} försök: {last_failure}")
 
 
+
+def embed_query(query, api_key, model=EMBEDDING_MODEL):
+    # Medvetet utan cache: frågor kan innehålla känslig information om
+    # användaren och upprepas sällan. Se docs/decisions.md.
+    vectors, _tokens = embed_texts([query], api_key, model=model)
+    return vectors[0]
+
+
 def cache_key(text, model=EMBEDDING_MODEL):
     # Modellen ingår i nyckeln så att vektorer från olika modeller aldrig blandas.
     return hashlib.sha256(f"{model}\n{text}".encode("utf-8")).hexdigest()
