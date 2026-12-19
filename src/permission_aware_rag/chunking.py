@@ -1,4 +1,4 @@
-from models import Chunk, Document
+from permission_aware_rag.models import Chunk, Document
 
 CHUNK_SIZE = 600
 

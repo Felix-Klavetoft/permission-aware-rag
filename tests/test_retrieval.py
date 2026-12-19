@@ -1,9 +1,10 @@
 import math
+lazy from pathlib import Path
 
 import pytest
 
-from models import Chunk
-from retrieval import (
+from permission_aware_rag.models import Chunk
+from permission_aware_rag.retrieval import (
     build_index,
     cosine_similarity,
     rank_chunks,
@@ -118,8 +119,10 @@ def test_semantic_search_default_top_k_is_five() -> None:
     assert len(semantic_search(chunks, index, ["it"], [1.0, 0.0])) == 5
 
 
-def test_build_index_maps_chunk_ids_to_vectors(openai: FakeOpenAI) -> None:
-    index = build_index([HR, IT], API_KEY)
+def test_build_index_maps_chunk_ids_to_vectors(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    index = build_index([HR, IT], API_KEY, tmp_path / "cache.json")
 
     assert index == {
         HR.chunk_id: fake_vector(HR.text),
@@ -128,9 +131,11 @@ def test_build_index_maps_chunk_ids_to_vectors(openai: FakeOpenAI) -> None:
     assert len(openai.requests) == 1
 
 
-def test_build_index_rejects_duplicate_chunk_ids(openai: FakeOpenAI) -> None:
+def test_build_index_rejects_duplicate_chunk_ids(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
     twin = chunk(HR.chunk_id, ["it"], "annan text")
 
     with pytest.raises(ValueError, match="1 dubblerade chunk_id"):
-        build_index([HR, twin], API_KEY)
+        build_index([HR, twin], API_KEY, tmp_path / "cache.json")
     assert len(openai.requests) == 1

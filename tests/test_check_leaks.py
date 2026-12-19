@@ -6,11 +6,10 @@ lazy from pathlib import Path
 import pytest
 
 import check_leaks
-import models
-import retrieval
 from check_leaks import verified_errors
+from permission_aware_rag import models, retrieval
 from tests.conftest import load_data
-lazy from models import Chunk, Document
+lazy from permission_aware_rag.models import Chunk, Document
 lazy from tests.conftest import FakeOpenAI, ScriptRunner
 
 HIDDEN_FROM_AUDITOR = ", ".join(f"NV-{n:02d}" for n in range(1, 31) if n not in {7, 10})

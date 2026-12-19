@@ -1,7 +1,8 @@
 import math
+lazy from pathlib import Path
 
-from embeddings import Vector, embed_with_cache
-lazy from models import Chunk
+from permission_aware_rag.embeddings import Vector, embed_with_cache
+lazy from permission_aware_rag.models import Chunk
 
 Index = dict[str, Vector]
 
@@ -33,8 +34,10 @@ def cosine_similarity(a: Vector, b: Vector) -> float:
     return dot / (norm_a * norm_b)
 
 
-def build_index(chunks: list[Chunk], api_key: str) -> Index:
-    vectors, _stats = embed_with_cache([chunk.text for chunk in chunks], api_key)
+def build_index(chunks: list[Chunk], api_key: str, cache_path: Path) -> Index:
+    vectors, _stats = embed_with_cache(
+        [chunk.text for chunk in chunks], api_key, cache_path,
+    )
     index = dict(zip((chunk.chunk_id for chunk in chunks), vectors, strict=True))
     if len(index) != len(chunks):
         msg = f"{len(chunks) - len(index)} dubblerade chunk_id"

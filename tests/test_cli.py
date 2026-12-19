@@ -5,7 +5,8 @@ lazy from pathlib import Path
 import httpx
 import pytest
 
-from embeddings import cache_key
+from permission_aware_rag import embeddings
+from permission_aware_rag.embeddings import cache_key
 from tests.conftest import (
     API_KEY,
     DATA_FILE,
@@ -23,6 +24,7 @@ API_COMMANDS = [
     ["check_leaks.py"],
 ]
 REJECTED_KEY = "status 401, kod invalid_api_key"
+CACHE_FILE = ROOT / ".cache" / "embeddings.json"
 
 CLEAN_REPORT = """# Rapport
 
@@ -478,7 +480,7 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
         "Nya embeddings: 0",
         "Tokens: 0",
     ]
-    assert first.out.splitlines()[6].startswith("Cache: ")
+    assert first.out.splitlines()[6] == f"Cache: {CACHE_FILE}"
     assert len(openai.requests) == 3
     for run in (first, second):
         assert key_fragments_in(run.shown) == []
@@ -748,3 +750,43 @@ def test_semantic_prints_score_id_and_a_short_excerpt(run_script: ScriptRunner) 
         "checkkredit på 15 miljoner kronor k\n"
         "3 träffar\n"
     )
+
+
+def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+@pytest.fixture
+def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
+    monkeypatch.setattr(httpx, "post", FakeOpenAI().post)
+    monkeypatch.setattr("time.sleep", _no_sleep)
+    monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
+    monkeypatch.chdir(tmp_path)
+    paths: list[Path] = []
+    stored: dict[str, list[float]] = {}
+
+    def load(path: str | Path) -> dict[str, list[float]]:
+        paths.append(Path(path))
+        return dict(stored)
+
+    def save(path: str | Path, cache: dict[str, list[float]]) -> None:
+        paths.append(Path(path))
+        stored.update(cache)
+
+    monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "save_cache", save)
+    return paths
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
+    cache_paths: list[Path],
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    command: list[str],
+) -> None:
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert set(cache_paths) == {CACHE_FILE}
+    assert list(tmp_path.iterdir()) == []

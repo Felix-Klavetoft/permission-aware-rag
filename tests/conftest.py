@@ -13,8 +13,7 @@ import dotenv
 import httpx
 import pytest
 
-import embeddings
-import retrieval
+from permission_aware_rag import embeddings, retrieval
 from permission_aware_rag.console import write_line
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,6 +111,7 @@ def openai(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeOpenAI:
     def cached(
         texts: list[str],
         api_key: str,
+        _cache_path: str | Path,
     ) -> tuple[list[list[float]], dict[str, int]]:
         return real(texts, api_key, cache_path=cache_file)
 

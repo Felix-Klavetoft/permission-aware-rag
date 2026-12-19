@@ -189,3 +189,13 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Beteendeändring:** en `error.code` som inte har formen ovan skrivs ut som `dold` i stället för sitt värde. Det gäller också en tom sträng, ett tal, en lista och ett objekt. En 429 med en sådan kod försöks om som en rate limit, som förut när koden var okänd.
 
 **Kontroll:** `test_a_key_in_the_error_code_stays_out_of_the_output` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` med nyckeln i `error.code` för status 401, 429 och 500 och letar efter nyckelfragment i stdout, stderr och loggposter. `test_a_code_that_is_not_an_identifier_is_hidden` i `tests/test_embeddings.py` låser formen.
+
+## 2026-12-19: Lagren ligger i paketet och kontrolleras av import-linter
+
+**Beslut:** `models`, `chunking`, `embeddings` och `retrieval` ligger i paketet `permission_aware_rag`. `main.py` och `check_leaks.py` ligger kvar i roten som CLI-lagret. Ett `layers`-kontrakt i `pyproject.toml` låser ordningen inuti paketet: `retrieval` överst, sedan `chunking` och `embeddings` bredvid varandra, sist `models` och `console` bredvid varandra. `exhaustive = true` gör att en ny modul i paketet måste få ett lager. Kontraktet som förbjuder paketet att importera roten håller CLI-lagret överst.
+
+**Varför flytten:** import-linter bygger grafen från paket. En modul i roten, som `main`, går inte att ange som rot (`'main' is a module, not a package`), så lagren syns inte för kontrakten så länge modulerna ligger där.
+
+**Cachens plats:** `embeddings.py` räknade ut cachens sökväg från sin egen fil. Efter flytten hade cachen hamnat under `src/permission_aware_rag/.cache/`. I stället äger skripten i roten platsen: `main.py` och `check_leaks.py` skickar `<repo>/.cache/embeddings.json` till `embed_with_cache` och `build_index`, på samma sätt som `check_leaks.py` redan läser `.env` intill sig själv. Cachen ligger kvar där den låg.
+
+**Kontroll:** `test_the_cache_lives_in_the_repository_whatever_the_working_directory` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` från en annan arbetskatalog och kräver att cachen läses och skrivs i `<repo>/.cache/embeddings.json`. `scripts/equivalence.sh <bas> [<head>]` kör 23 CLI-anrop mot två commits, med och utan en stubbad OpenAI, och jämför utdata, exit-koder, rapporten, anropen och filerna som cachen lämnar efter sig.

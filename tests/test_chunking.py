@@ -1,7 +1,12 @@
 import pytest
 
-from chunking import CHUNK_SIZE, chunk_all, chunk_document, chunk_text
-from models import Chunk, Document
+from permission_aware_rag.chunking import (
+    CHUNK_SIZE,
+    chunk_all,
+    chunk_document,
+    chunk_text,
+)
+from permission_aware_rag.models import Chunk, Document
 
 
 def document(doc_id: str, text: str) -> Document:

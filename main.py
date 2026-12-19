@@ -9,18 +9,19 @@ from typing import Any, NoReturn
 
 from dotenv import load_dotenv
 
-from chunking import CHUNK_SIZE, chunk_all
-from embeddings import (
-    CACHE_PATH,
+from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
+from permission_aware_rag.console import write_line
+from permission_aware_rag.embeddings import (
     EMBEDDING_MODEL,
     EmbeddingError,
     embed_query,
     embed_with_cache,
 )
-from models import load_documents
-from permission_aware_rag.console import write_line
-from retrieval import build_index, search_for_user, semantic_search
-lazy from models import Chunk, Document
+from permission_aware_rag.models import load_documents
+from permission_aware_rag.retrieval import build_index, search_for_user, semantic_search
+lazy from permission_aware_rag.models import Chunk, Document
+
+CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 
 RawDocument = Mapping[str, Any]
 Data = dict[str, Any]
@@ -387,7 +388,9 @@ def _embed(data: Data) -> None:
     api_key = _api_key_or_exit()
     chunks = _chunks_or_exit(data)
     try:
-        vectors, stats = embed_with_cache([chunk.text for chunk in chunks], api_key)
+        vectors, stats = embed_with_cache(
+            [chunk.text for chunk in chunks], api_key, CACHE_PATH,
+        )
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
 
@@ -406,7 +409,7 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     api_key = _api_key_or_exit()
     chunks = _chunks_or_exit(data)
     try:
-        index = build_index(chunks, api_key)
+        index = build_index(chunks, api_key, CACHE_PATH)
         query_vector = embed_query(query, api_key)
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")

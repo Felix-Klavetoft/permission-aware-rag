@@ -6,16 +6,17 @@ from typing import Any, TypedDict
 
 from dotenv import load_dotenv
 
-from chunking import chunk_all
-from embeddings import EmbeddingError, embed_texts
-from models import load_documents
+from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
-from retrieval import build_index, search_for_user, semantic_search
-lazy from embeddings import Vector
-lazy from models import Chunk, Document
-lazy from retrieval import Index
+from permission_aware_rag.embeddings import EmbeddingError, embed_texts
+from permission_aware_rag.models import load_documents
+from permission_aware_rag.retrieval import build_index, search_for_user, semantic_search
+lazy from permission_aware_rag.embeddings import Vector
+lazy from permission_aware_rag.models import Chunk, Document
+lazy from permission_aware_rag.retrieval import Index
 
 DATA_FILE = Path(__file__).parent / "data" / "documents.json"
+CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 MARKER_COUNT = 30
 
 
@@ -120,7 +121,7 @@ def _embed(
         write_line("FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras")
         sys.exit(1)
     try:
-        index = build_index(chunks, api_key)
+        index = build_index(chunks, api_key, CACHE_PATH)
         query_vectors, _tokens = embed_texts([doc.title for doc in documents], api_key)
     except EmbeddingError as error:
         write_line(f"FEL embedding misslyckades: {error}")

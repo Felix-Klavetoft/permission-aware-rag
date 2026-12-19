@@ -1,7 +1,5 @@
 import hashlib
-import importlib.util
 import json
-import shutil
 import tempfile
 from pathlib import Path
 from typing import cast
@@ -10,8 +8,7 @@ lazy from collections.abc import Sequence
 import httpx
 import pytest
 
-import embeddings
-from embeddings import (
+from permission_aware_rag.embeddings import (
     EMBEDDING_MODEL,
     OPENAI_EMBEDDINGS_URL,
     EmbeddingError,
@@ -314,32 +311,6 @@ def test_embed_with_cache_keeps_models_apart(
 
     assert stats["misses"] == 1
     assert openai.requests[-1]["json"]["model"] == "other"
-
-
-def test_cache_lives_next_to_the_code_not_in_the_working_directory(
-    openai: FakeOpenAI,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    code = tmp_path / "code"
-    work = tmp_path / "work"
-    code.mkdir()
-    work.mkdir()
-    shutil.copy(Path(embeddings.__file__), code / "embeddings.py")
-    spec = importlib.util.spec_from_file_location(
-        "copied_embeddings", code / "embeddings.py",
-    )
-    assert spec is not None
-    assert spec.loader is not None
-    copied = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(copied)
-    monkeypatch.chdir(work)
-
-    copied.embed_with_cache(["a"], API_KEY)
-
-    assert set(load_cache(code / ".cache" / "embeddings.json")) == {cache_key("a")}
-    assert list(work.iterdir()) == []
-    assert len(openai.requests) == 1
 
 
 def test_texts_are_sent_in_batches_of_32(openai: FakeOpenAI, tmp_path: Path) -> None:

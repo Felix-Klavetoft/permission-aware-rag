@@ -13,7 +13,6 @@ from permission_aware_rag.console import write_line
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
-CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 BATCH_SIZE = 32
 HTTP_BAD_REQUEST = 400
 HTTP_TOO_MANY_REQUESTS = 429
@@ -161,7 +160,7 @@ def save_cache(path: str | Path, cache: Cache) -> None:
 def embed_with_cache(
     texts: Sequence[str],
     api_key: str,
-    cache_path: str | Path = CACHE_PATH,
+    cache_path: str | Path,
     model: str = EMBEDDING_MODEL,
     batch_size: int = BATCH_SIZE,
 ) -> tuple[list[Vector], dict[str, int]]:

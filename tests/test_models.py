@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from models import Document, load_documents
+from permission_aware_rag.models import Document, load_documents
 
 
 def record(**overrides: object) -> dict[str, Any]:

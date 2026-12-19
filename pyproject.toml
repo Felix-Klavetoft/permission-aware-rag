@@ -33,4 +33,15 @@ include_external_packages = true
 name = "The installed package does not build on the modules at the repository root"
 type = "forbidden"
 source_modules = ["permission_aware_rag"]
-forbidden_modules = ["main", "check_leaks", "retrieval", "chunking", "embeddings", "models"]
+forbidden_modules = ["main", "check_leaks"]
+
+[[tool.importlinter.contracts]]
+name = "The package layers run from retrieval down to models and console"
+type = "layers"
+containers = ["permission_aware_rag"]
+layers = [
+    "retrieval",
+    "chunking | embeddings",
+    "models | console",
+]
+exhaustive = true
