@@ -3,8 +3,8 @@ import json
 import re
 import sys
 import time
-from pathlib import Path
 lazy from collections.abc import Sequence
+lazy from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -142,15 +142,13 @@ def cache_key(text: str, model: str = EMBEDDING_MODEL) -> str:
     return hashlib.sha256(f"{model}\n{text}".encode()).hexdigest()
 
 
-def load_cache(path: str | Path) -> Cache:
-    path = Path(path)
+def load_cache(path: Path) -> Cache:
     if not path.exists():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_cache(path: str | Path, cache: Cache) -> None:
-    path = Path(path)
+def save_cache(path: Path, cache: Cache) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + ".tmp")
     tmp_path.write_text(json.dumps(cache), encoding="utf-8")
@@ -160,7 +158,7 @@ def save_cache(path: str | Path, cache: Cache) -> None:
 def embed_with_cache(
     texts: Sequence[str],
     api_key: str,
-    cache_path: str | Path,
+    cache_path: Path,
     model: str = EMBEDDING_MODEL,
     batch_size: int = BATCH_SIZE,
 ) -> tuple[list[Vector], dict[str, int]]:

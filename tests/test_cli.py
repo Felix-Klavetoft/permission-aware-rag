@@ -220,18 +220,19 @@ def test_report_counts_chunk_issues(
     ("content", "message"),
     [
         (None, "hittades inte."),
-        ("{inte json", "är inte en giltig JSON-fil."),
+        (b"{inte json", "är inte en giltig JSON-fil."),
+        (b"\xff{}", "är inte en giltig JSON-fil."),
     ],
 )
 def test_unreadable_file_exits_with_one(
     run_script: ScriptRunner,
     tmp_path: Path,
-    content: str | None,
+    content: bytes | None,
     message: str,
 ) -> None:
     path = tmp_path / "documents.json"
     if content is not None:
-        path.write_text(content, encoding="utf-8")
+        path.write_bytes(content)
 
     result = run_script("main.py", str(path))
 
@@ -248,8 +249,12 @@ def test_file_argument_is_opened_as_a_path(
     monkeypatch.chdir(tmp_path)
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
-    with pytest.raises(OSError, match=r": '\.'$"):
-        run_script("main.py", "")
+    for argument in ("", "."):
+        unreadable = run_script("main.py", argument)
+
+        assert unreadable.code == 1
+        assert unreadable.err == f"Filen '{argument}' kunde inte läsas.\n"
+        assert unreadable.out == ""
     assert not (tmp_path / "reports").exists()
 
     for suffix in ("/", "/."):
@@ -765,12 +770,12 @@ def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
     paths: list[Path] = []
     stored: dict[str, list[float]] = {}
 
-    def load(path: str | Path) -> dict[str, list[float]]:
-        paths.append(Path(path))
+    def load(path: Path) -> dict[str, list[float]]:
+        paths.append(path)
         return dict(stored)
 
-    def save(path: str | Path, cache: dict[str, list[float]]) -> None:
-        paths.append(Path(path))
+    def save(path: Path, cache: dict[str, list[float]]) -> None:
+        paths.append(path)
         stored.update(cache)
 
     monkeypatch.setattr(embeddings, "load_cache", load)

@@ -111,7 +111,7 @@ def openai(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeOpenAI:
     def cached(
         texts: list[str],
         api_key: str,
-        _cache_path: str | Path,
+        _cache_path: Path,
     ) -> tuple[list[list[float]], dict[str, int]]:
         return real(texts, api_key, cache_path=cache_file)
 

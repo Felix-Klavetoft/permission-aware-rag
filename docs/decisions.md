@@ -69,6 +69,8 @@
 
 **Verifierat larm:** Med `max_length=599` larmar kontrollen för 60 chunkar (30 dokument × 2 fulla chunkar på 600 tecken; den sista chunken är 324–511 tecken), vilket stämmer med förutsägelsen.
 
+**Flytt:** `chunking.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
+
 ## 2026-12-02: Behörighet och sökning i chunkar
 
 **Tom behörighetslista:** En chunk med tom `allowed_groups` är osynlig för alla, eftersom mängdsnittet med användarens grupper blir tomt. Det är ett säkerhetsbeslut, inte en bieffekt: ett dokument som saknar uttalad behörighet ska stängas, inte öppnas. DOC-019 har tom lista och syns därför inte för någon, inte ens för en användare med alla grupper. Det flaggas fortfarande i rapporten under "Tom behörighetslista".
@@ -76,6 +78,8 @@
 **Behörighet före sökning:** Filtrering på behörighet sker före sökningen, via `search_for_user` i `retrieval.py`. `search_chunks` får aldrig anropas direkt med alla chunkar när en användare söker; `search_for_user` är det enda stället CLI:t anropar. Därmed är ordningen inbyggd i koden och inget som måste kommas ihåg.
 
 **Titelsökning ersätts:** Den gamla titelsökningen i `main.py` (`search_titles`) ersätts av chunk-sökning i CLI:t. Funktionen får ligga kvar oanvänd tills vidare.
+
+**Flytt:** `retrieval.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
 ## 2026-12-03: Läckagetest (check_leaks.py)
 
@@ -126,6 +130,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Cachen är känslig data:** `.cache/embeddings.json` innehåller vektorer för alla chunkar oavsett behörighet, även Restricted, och har inga `allowed_groups`. Embeddings kan delvis rekonstruera texten de kommer från, så hashade nycklar räcker inte som skydd. Filen får därför aldrig delas eller committas, och `.cache/` ligger i `.gitignore`. I en riktig driftsättning ska vektorlagret ha samma åtkomstkontroll som källdatan, och en sökning ska behörighetsfiltrera på samma sätt som `search_for_user`.
 
+**Flytt:** `embeddings.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`. Skripten i roten bestämmer nu cachens plats i stället för `Path(__file__).parent`, och cachen ligger kvar i `<repo>/.cache/embeddings.json`. Se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
+
 ## 2026-12-04: Frågor cachas inte
 
 **Beslut:** Sökfrågan bäddas in med `embed_query`, som anropar `embed_texts` direkt och inte går via `embed_with_cache`. Frågor sparas aldrig i `.cache/`.
@@ -166,6 +172,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `test_file_argument_is_opened_as_a_path` i `tests/test_cli.py` låser de tre fallen.
 
+**Senare:** `main.py ""` ger ett kort fel igen, se "En fil som inte går att läsa ger ett kort fel" nedan.
+
 ## 2026-12-19: `write_line` är den enda vägen till stdout och stderr
 
 **Beslut:** `write_line` i `src/permission_aware_rag/console.py` är projektets enda väg till stdout och stderr. Det räknas som att Ruff-regeln T201 följs, inte som en omväg. `print` och direkta `sys.stdout.write` eller `sys.stderr.write` utanför `console.py` är förbjudna, även i paketet och i testerna.
@@ -177,6 +185,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Beteendeändring:** skripten i roten (`main.py`, `check_leaks.py` och `embeddings.py`) importerar `permission_aware_rag.console` och kräver därför att projektet är installerat i miljön. Förut räckte httpx, pydantic och python-dotenv. Med `uv sync` och `uv run`, som installerar projektet, beter sig skripten som förut. Med `uv sync --no-install-project` ger de `ModuleNotFoundError: No module named 'permission_aware_rag'` och exit 1.
 
 **Kontroll:** `test_only_console_writes_to_stdout_and_stderr` i `tests/test_console.py` läser alla `.py`-filer i roten, i `src/` och i `tests/` och faller för varje `print` och varje `write` eller `writelines` på `sys.stdout`, `sys.stderr`, `sys.__stdout__` och `sys.__stderr__` utanför `console.py`. Testet föll på `src/permission_aware_rag/__init__.py:6`, `:7` och `tests/conftest.py:163` innan de skrevs om.
+
+**Flytt:** `embeddings.py` är sedan 2026-12-19 ingen rotmodul utan ligger i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
 ## 2026-12-19: `error.code` skrivs bara ut när den ser ut som en kod
 
@@ -190,6 +200,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `test_a_key_in_the_error_code_stays_out_of_the_output` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` med nyckeln i `error.code` för status 401, 429 och 500 och letar efter nyckelfragment i stdout, stderr och loggposter. `test_a_code_that_is_not_an_identifier_is_hidden` i `tests/test_embeddings.py` låser formen.
 
+**Flytt:** `embeddings.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
+
 ## 2026-12-19: Lagren ligger i paketet och kontrolleras av import-linter
 
 **Beslut:** `models`, `chunking`, `embeddings` och `retrieval` ligger i paketet `permission_aware_rag`. `main.py` och `check_leaks.py` ligger kvar i roten som CLI-lagret. Ett `layers`-kontrakt i `pyproject.toml` låser ordningen inuti paketet: `retrieval` överst, sedan `chunking` och `embeddings` bredvid varandra, sist `models` och `console` bredvid varandra. `exhaustive = true` gör att en ny modul i paketet måste få ett lager. Kontraktet som förbjuder paketet att importera roten håller CLI-lagret överst.
@@ -199,3 +211,13 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Cachens plats:** `embeddings.py` räknade ut cachens sökväg från sin egen fil. Efter flytten hade cachen hamnat under `src/permission_aware_rag/.cache/`. I stället äger skripten i roten platsen: `main.py` och `check_leaks.py` skickar `<repo>/.cache/embeddings.json` till `embed_with_cache` och `build_index`, på samma sätt som `check_leaks.py` redan läser `.env` intill sig själv. Cachen ligger kvar där den låg.
 
 **Kontroll:** `test_the_cache_lives_in_the_repository_whatever_the_working_directory` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` från en annan arbetskatalog och kräver att cachen läses och skrivs i `<repo>/.cache/embeddings.json`. `scripts/equivalence.sh <bas> [<head>]` kör 23 CLI-anrop mot två commits, med och utan en stubbad OpenAI, och jämför utdata, exit-koder, rapporten, anropen och filerna som cachen lämnar efter sig.
+
+## 2026-12-19: En fil som inte går att läsa ger ett kort fel
+
+**Beslut:** `load_json_file` i `main.py` fångar varje `OSError` från filen, inte bara `FileNotFoundError`, och skriver då `Filen '<sökväg>' kunde inte läsas.` på stderr med exit 1. En fil som inte är UTF-8 räknas som ogiltig JSON.
+
+**Varför:** `main.py ""` och `main.py <mapp>` gav en traceback (`IsADirectoryError`, på Windows `PermissionError`), och en binär fil gav `UnicodeDecodeError`. En sökväg som inte går att läsa som JSON är samma sorts fel som en fil som saknas och ska ge samma sorts korta svar.
+
+**Beteendeändring:** `main.py ""` och en mapp ger `Filen '<sökväg>' kunde inte läsas.` och exit 1 i stället för en traceback och exit 1. En fil som inte är UTF-8 ger `Filen '<sökväg>' är inte en giltig JSON-fil.` och exit 1 i stället för en traceback. Exit-koden är densamma.
+
+**Kontroll:** `test_file_argument_is_opened_as_a_path` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py`.

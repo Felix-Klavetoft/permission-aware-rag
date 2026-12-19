@@ -42,7 +42,10 @@ def load_json_file(file_path: str) -> Data | None:
     except FileNotFoundError:
         write_line(f"Filen '{file_path}' hittades inte.", sys.stderr)
         return None
-    except json.JSONDecodeError:
+    except OSError:
+        write_line(f"Filen '{file_path}' kunde inte läsas.", sys.stderr)
+        return None
+    except (json.JSONDecodeError, UnicodeDecodeError):
         write_line(f"Filen '{file_path}' är inte en giltig JSON-fil.", sys.stderr)
         return None
 

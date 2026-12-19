@@ -252,7 +252,7 @@ def test_cache_round_trip(tmp_path: Path) -> None:
 
     assert load_cache(path) == {}
     save_cache(path, {"k": [1.0]})
-    assert load_cache(str(path)) == {"k": [1.0]}
+    assert load_cache(path) == {"k": [1.0]}
     assert json.loads(path.read_text(encoding="utf-8")) == {"k": [1.0]}
     assert [item.name for item in path.parent.iterdir()] == ["cache.json"]
 
