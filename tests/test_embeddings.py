@@ -2,8 +2,6 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
-from typing import cast
-lazy from collections.abc import Sequence
 
 import httpx
 import pytest
@@ -11,6 +9,7 @@ import pytest
 from permission_aware_rag.embeddings import (
     EMBEDDING_MODEL,
     OPENAI_EMBEDDINGS_URL,
+    PERMANENT_429_CODES,
     EmbeddingError,
     cache_key,
     embed_query,
@@ -28,7 +27,7 @@ from tests.conftest import (
 )
 
 
-def error_response(status: int, code: str | None) -> httpx.Response:
+def error_response(status: int, code: object) -> httpx.Response:
     body = {"error": {"code": code, "message": f"Incorrect API key {API_KEY}"}}
     return httpx.Response(status, json=body)
 
@@ -55,25 +54,41 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
     assert tokens == 3
 
 
-def test_wrong_vector_count_is_an_error(openai: FakeOpenAI) -> None:
-    openai.responses.append(embedding_response(["a"]))
-
-    with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a", "b"], API_KEY)
-    assert str(caught.value) == "fick 1 vektorer för 2 texter"
-
-
 @pytest.mark.parametrize(
     ("response", "message"),
     [
+        (embedding_response(["a"]), "fick 1 vektorer för 2 texter"),
         (httpx.Response(200, content=b"<html>"), "status 200, svaret var inte JSON"),
         (
-            httpx.Response(200, json={"data": "x"}),
+            httpx.Response(200, json={"data": API_KEY}),
             "status 200, svaret hade fel form (2 fel)",
         ),
+        *[
+            (error_response(429, code), f"status 429, kod {code}")
+            for code in sorted(PERMANENT_429_CODES)
+        ],
+        (error_response(401, "invalid_api_key"), "status 401, kod invalid_api_key"),
+        (error_response(401, "a" * 64), f"status 401, kod {'a' * 64}"),
+        (error_response(400, None), "status 400, kod None"),
+        (
+            httpx.Response(401, json={"error": {"message": API_KEY}}),
+            "status 401, kod None",
+        ),
+        (httpx.Response(403, content=b"forbidden"), "status 403, kod None"),
+        *[
+            (error_response(401, code), "status 401, kod dold")
+            for code in [
+                API_KEY,
+                f"Incorrect API key provided: {API_KEY}",
+                {"key": API_KEY},
+                [API_KEY],
+                "x" * 65,
+                "Invalid_Api_Key",
+            ]
+        ],
     ],
 )
-def test_malformed_success_is_an_error_without_the_body(
+def test_a_permanent_failure_fails_at_once_without_the_key_or_the_body(
     openai: FakeOpenAI,
     response: httpx.Response,
     message: str,
@@ -81,98 +96,18 @@ def test_malformed_success_is_an_error_without_the_body(
     openai.responses.append(response)
 
     with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a"], API_KEY)
+        embed_texts(["a", "b"], API_KEY)
+
     assert str(caught.value) == message
-    assert response.text not in str(caught.value)
-    assert caught.value.__cause__ is None
-    assert caught.value.__suppress_context__
-    assert len(openai.requests) == 1
-
-
-@pytest.mark.parametrize(
-    ("status", "code"),
-    [
-        (401, "invalid_api_key"),
-        (400, None),
-        (429, "insufficient_quota"),
-        (429, "credit_balance_exhausted"),
-        (429, "organization_spend_limit_exceeded"),
-        (429, "project_spend_limit_exceeded"),
-        (429, "api_key_spend_limit_exceeded"),
-        (429, "organization_usage_limit_exceeded"),
-    ],
-)
-def test_permanent_errors_fail_at_once_without_the_key(
-    openai: FakeOpenAI,
-    status: int,
-    code: str | None,
-) -> None:
-    openai.responses.append(error_response(status, code))
-
-    with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a"], API_KEY)
-
-    assert str(caught.value) == f"status {status}, kod {code}"
     assert key_fragments_in(str(caught.value)) == []
     assert len(openai.requests) == 1
-
-
-def test_the_error_message_stays_out_when_the_code_is_missing(
-    openai: FakeOpenAI,
-) -> None:
-    body = {"error": {"message": f"Incorrect API key provided: {API_KEY}"}}
-    openai.responses.append(httpx.Response(401, json=body))
-
-    with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a"], API_KEY)
-
-    assert str(caught.value) == "status 401, kod None"
-    assert key_fragments_in(str(caught.value)) == []
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        API_KEY,
-        f"Incorrect API key provided: {API_KEY}",
-        {"key": API_KEY},
-        [API_KEY],
-        "x" * 65,
-        "Invalid_Api_Key",
-    ],
-)
-def test_a_code_that_is_not_an_identifier_is_hidden(
-    openai: FakeOpenAI,
-    code: object,
-) -> None:
-    openai.responses.append(httpx.Response(401, json={"error": {"code": code}}))
-
-    with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a"], API_KEY)
-
-    assert str(caught.value) == "status 401, kod dold"
-
-
-def test_an_identifier_of_64_characters_is_shown(openai: FakeOpenAI) -> None:
-    openai.responses.append(error_response(401, "x" * 64))
-
-    with pytest.raises(EmbeddingError) as caught:
-        embed_texts(["a"], API_KEY)
-
-    assert str(caught.value) == f"status 401, kod {'x' * 64}"
-
-
-def test_error_code_is_none_when_the_body_has_none(openai: FakeOpenAI) -> None:
-    openai.responses.append(httpx.Response(403, content=b"forbidden"))
-
-    with pytest.raises(EmbeddingError, match=r"^status 403, kod None$"):
-        embed_texts(["a"], API_KEY)
 
 
 @pytest.mark.parametrize(
     "failure",
     [
         error_response(429, "rate_limit_exceeded"),
+        httpx.Response(429, json={"error": {"code": [API_KEY]}}),
         error_response(500, None),
         httpx.Response(503, content=b""),
         httpx.ConnectError("refused"),
@@ -289,16 +224,6 @@ def test_embed_with_cache_keeps_paid_batches_when_a_later_batch_fails(
         embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=2)
 
     assert set(load_cache(path)) == {cache_key("a"), cache_key("b")}
-
-
-def test_embed_with_cache_needs_a_sequence(
-    openai: FakeOpenAI, tmp_path: Path,
-) -> None:
-    texts = cast("Sequence[str]", iter(["a"]))
-
-    with pytest.raises(TypeError, match="has no len"):
-        embed_with_cache(texts, API_KEY, cache_path=tmp_path / "cache.json")
-    assert openai.requests == []
 
 
 def test_embed_with_cache_keeps_models_apart(

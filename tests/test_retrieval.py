@@ -39,14 +39,11 @@ def test_visible_chunks_needs_a_shared_group() -> None:
     assert visible_chunks([HR, IT, NOBODY], []) == []
 
 
-def test_search_ignores_case() -> None:
-    assert search_chunks([HR, IT, NOBODY], "LÖN") == [HR, IT, NOBODY]
-    assert search_chunks([HR, IT], "server") == [IT]
-
-
-def test_search_folds_case_beyond_lowercase() -> None:
+def test_search_folds_case() -> None:
     street = chunk("DOC-004-p3-c0", ["it"], "Storgatan, Straße 1")
 
+    assert search_chunks([HR, IT, NOBODY], "LÖN") == [HR, IT, NOBODY]
+    assert search_chunks([HR, IT], "server") == [IT]
     assert search_chunks([street], "STRASSE") == [street]
 
 

@@ -170,7 +170,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Beteendeändring:** den gäller varje sökväg som `Path` normaliserar, till exempel ett avslutande `/`, ett avslutande `/.` och `""`. Förut gav `main.py data/documents.json/` och `main.py data/documents.json/.` en traceback och exit 1. Nu skrivs rapporten och exit är 0. `main.py ""` gav "Filen '' hittades inte." och exit 1. Nu ger det en traceback (`IsADirectoryError`, på Windows `PermissionError`) och exit 1.
 
-**Kontroll:** `test_file_argument_is_opened_as_a_path` i `tests/test_cli.py` låser de tre fallen.
+**Kontroll:** `test_report_matches_the_committed_report` i `tests/test_cli.py` låser `/` och `/.`, och `test_a_path_that_is_not_a_file_exits_with_one` låser `""`.
 
 **Senare:** `main.py ""` ger ett kort fel igen, se "En fil som inte går att läsa ger ett kort fel" nedan.
 
@@ -198,7 +198,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Beteendeändring:** en `error.code` som inte har formen ovan skrivs ut som `dold` i stället för sitt värde. Det gäller också en tom sträng, ett tal, en lista och ett objekt. En 429 med en sådan kod försöks om som en rate limit, som förut när koden var okänd.
 
-**Kontroll:** `test_a_key_in_the_error_code_stays_out_of_the_output` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` med nyckeln i `error.code` för status 401, 429 och 500 och letar efter nyckelfragment i stdout, stderr och loggposter. `test_a_code_that_is_not_an_identifier_is_hidden` i `tests/test_embeddings.py` låser formen.
+**Kontroll:** `test_a_rejected_key_exits_with_one_without_the_key_or_the_body` (status 401) och `test_a_key_in_the_error_code_stays_out_of_every_retry` (status 429 och 500) i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` med nyckeln i `error.code` och letar efter nyckelfragment i stdout, stderr och loggposter. `test_a_permanent_failure_fails_at_once_without_the_key_or_the_body` i `tests/test_embeddings.py` låser formen.
 
 **Flytt:** `embeddings.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
@@ -220,4 +220,14 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Beteendeändring:** `main.py ""` och en mapp ger `Filen '<sökväg>' kunde inte läsas.` och exit 1 i stället för en traceback och exit 1. En fil som inte är UTF-8 ger `Filen '<sökväg>' är inte en giltig JSON-fil.` och exit 1 i stället för en traceback. Exit-koden är densamma.
 
-**Kontroll:** `test_file_argument_is_opened_as_a_path` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py`.
+**Kontroll:** `test_a_path_that_is_not_a_file_exits_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py`.
+
+## 2026-12-19: Låset bevisas med mutanter
+
+**Beslut:** `scripts/lock_mutants.sh <ref>...` bevisar att testerna håller låset, alltså det beteende som en ändring inte får råka bryta. Skriptet har en mutant för varje sak låset gäller: att nyckeln inte syns i stdout, stderr eller loggen, att den går till rätt värd, att den går oförändrad även vid omförsök, att cachen ligger i repot och programmens exit-koder. För varje ref körs testerna mot varje mutant. Skriptet faller om en mutant överlever den sista refen.
+
+**Varför:** dubbla tester har slagits ihop och tagits bort. Att testerna är gröna visar bara att de kvarvarande testerna går igenom, inte att de fortfarande fäller det låset ska fälla. En mutant som överlever visar en lucka i låset. Skriptet hittade en sådan under det arbetet: ett test jämförde värden med konstanten `OPENAI_EMBEDDINGS_URL`, så en ändrad konstant gick igenom.
+
+**Alternativ:** ett verktyg för mutationstest, som mutmut. Valdes bort, eftersom det muterar allt och skulle ge fynd i sådant som låset inte gäller, som texter och standardvärden. Skriptet är bash, som `equivalence.sh`, eftersom ett Python-skript behöver `subprocess`, som S603 flaggar.
+
+**Kontroll:** `bash scripts/lock_mutants.sh HEAD` skriver en rad per mutant och ref och avslutar med `LOCK HOLDS` eller `LOCK WEAK`. En mutant som inte går att lägga på eller inte kompilerar räknas som överlevande.

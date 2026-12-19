@@ -76,25 +76,27 @@ def test_missing_key_is_reported(
     )
 
 
-def test_verified_errors_for_exact_rule() -> None:
-    found = {"NV-07", "NV-01"}
-
-    assert verified_errors("revisor.extern", found) == [
-        "facit: ser för mycket: NV-01",
-        "facit: ser för lite:   NV-10",
-    ]
-
-
-def test_verified_errors_for_includes_and_excludes() -> None:
-    assert verified_errors("lina.ost", {"NV-12"}) == [
-        "facit: saknar:         NV-29",
-        "facit: får inte se:    NV-12",
-    ]
-    assert verified_errors("lina.ost", {"NV-29"}) == []
-
-
-def test_users_without_a_verified_rule_have_no_errors() -> None:
-    assert verified_errors("anna.berg", set()) == []
+@pytest.mark.parametrize(
+    ("username", "found", "errors"),
+    [
+        (
+            "revisor.extern",
+            {"NV-07", "NV-01"},
+            ["facit: ser för mycket: NV-01", "facit: ser för lite:   NV-10"],
+        ),
+        (
+            "lina.ost",
+            {"NV-12"},
+            ["facit: saknar:         NV-29", "facit: får inte se:    NV-12"],
+        ),
+        ("lina.ost", {"NV-29"}, []),
+        ("anna.berg", set[str](), []),
+    ],
+)
+def test_verified_errors_follow_the_rule_of_each_user(
+    username: str, found: set[str], errors: list[str],
+) -> None:
+    assert verified_errors(username, found) == errors
 
 
 @pytest.mark.usefixtures("openai")

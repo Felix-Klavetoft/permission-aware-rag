@@ -1,11 +1,22 @@
 import ast
+import io
 from pathlib import Path
 
 from permission_aware_rag.console import write_line
-from tests.conftest import ROOT, RecordingStream
+from tests.conftest import ROOT
 
 STREAMS = {"stdout", "stderr", "__stdout__", "__stderr__"}
 WRITES = {"write", "writelines"}
+
+
+class RecordingStream(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.writes: list[str] = []
+
+    def write(self, s: str, /) -> int:
+        self.writes.append(s)
+        return super().write(s)
 
 
 def test_text_and_newline_are_written_separately_like_print() -> None:

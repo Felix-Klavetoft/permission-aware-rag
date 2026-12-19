@@ -1,16 +1,28 @@
+lazy from pathlib import Path
+
 lazy import pytest
 
 from permission_aware_rag import main
-from tests.conftest import RecordingStream
+lazy from tests.conftest import ScriptRunner
 
 
-def test_greeting_is_written_like_print(monkeypatch: pytest.MonkeyPatch) -> None:
-    stream = RecordingStream()
-    monkeypatch.setattr("sys.stdout", stream)
+def test_the_entry_point_greets_and_exits_with_zero(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "entry.py"
+    script.write_text(
+        "import sys\nfrom permission_aware_rag import main\nsys.exit(main())\n",
+        encoding="utf-8",
+    )
 
-    main()
+    result = run_script(str(script))
 
-    assert stream.writes == ["Hello from permission-aware-rag!", "\n"]
+    assert (result.code, result.out, result.err) == (
+        0,
+        "Hello from permission-aware-rag!\n",
+        "",
+    )
 
 
 def test_greeting_is_skipped_when_stdout_is_closed(

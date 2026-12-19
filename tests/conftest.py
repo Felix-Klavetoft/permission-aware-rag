@@ -1,5 +1,4 @@
 import hashlib
-import io
 import json
 import logging
 import runpy
@@ -31,16 +30,6 @@ def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:
         for start in range(len(secret) - FRAGMENT + 1)
     }
     return sorted(fragment for fragment in fragments if fragment in text)
-
-
-class RecordingStream(io.StringIO):
-    def __init__(self) -> None:
-        super().__init__()
-        self.writes: list[str] = []
-
-    def write(self, s: str, /) -> int:
-        self.writes.append(s)
-        return super().write(s)
 
 
 def fake_vector(text: str) -> list[float]:
@@ -86,7 +75,7 @@ def embedding_response(texts: list[str], *, reverse: bool = False) -> httpx.Resp
     return httpx.Response(200, json=body)
 
 
-def _no_sleep(_seconds: float) -> None:
+def no_sleep(_seconds: float) -> None:
     return None
 
 
@@ -104,7 +93,7 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 def openai(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeOpenAI:
     fake = FakeOpenAI()
     monkeypatch.setattr(httpx, "post", fake.post)
-    monkeypatch.setattr("time.sleep", _no_sleep)
+    monkeypatch.setattr("time.sleep", no_sleep)
     real = embeddings.embed_with_cache
     cache_file = tmp_path / "cache" / "embeddings.json"
 

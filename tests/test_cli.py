@@ -16,14 +16,16 @@ from tests.conftest import (
     FakeOpenAI,
     ScriptRunner,
     key_fragments_in,
+    no_sleep,
 )
 
+MAIN = ["main.py", str(DATA_FILE)]
 API_COMMANDS = [
-    ["main.py", str(DATA_FILE), "embed"],
-    ["main.py", str(DATA_FILE), "semantic", "--user", "per.vall", "--query", "a"],
+    [*MAIN, "embed"],
+    [*MAIN, "semantic", "--user", "per.vall", "--query", "a"],
     ["check_leaks.py"],
 ]
-REJECTED_KEY = "status 401, kod invalid_api_key"
+REJECTED_KEY = "status 401, kod dold"
 CACHE_FILE = ROOT / ".cache" / "embeddings.json"
 
 CLEAN_REPORT = """# Rapport
@@ -112,15 +114,19 @@ def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
     return str(path)
 
 
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/."])
 def test_report_matches_the_committed_report(
     run_script: ScriptRunner,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
-    result = run_script("main.py", str(DATA_FILE))
+    result = run_script("main.py", f"{DATA_FILE}{suffix}")
 
     assert result.code == 0
     assert result.out == committed + "\n"
@@ -169,6 +175,7 @@ def test_report_flags_each_kind_of_issue(
     result = run_script("main.py", write_data(tmp_path, data))
     sections = result.out.split("\n\n")
 
+    assert result.code == 0
     assert (
         "## Per klassning\n- Restricted: 2\n- saknas: 1\n- Hemlig: 1\n- Internal: 1"
         in sections
@@ -241,29 +248,23 @@ def test_unreadable_file_exits_with_one(
     assert result.out == ""
 
 
-def test_file_argument_is_opened_as_a_path(
+@pytest.mark.parametrize("argument", ["", "."])
+def test_a_path_that_is_not_a_file_exits_with_one(
     run_script: ScriptRunner,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    argument: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
-    for argument in ("", "."):
-        unreadable = run_script("main.py", argument)
+    result = run_script("main.py", argument)
 
-        assert unreadable.code == 1
-        assert unreadable.err == f"Filen '{argument}' kunde inte läsas.\n"
-        assert unreadable.out == ""
-    assert not (tmp_path / "reports").exists()
-
-    for suffix in ("/", "/."):
-        normalized = run_script("main.py", f"{DATA_FILE}{suffix}")
-
-        assert normalized.code == 0
-        report = tmp_path / "reports" / "report.md"
-        assert report.read_text(encoding="utf-8") == committed
-        report.unlink()
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        f"Filen '{argument}' kunde inte läsas.\n",
+    )
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_report_is_written_when_stdout_is_closed(
@@ -276,7 +277,7 @@ def test_report_is_written_when_stdout_is_closed(
 
     with monkeypatch.context() as closed:
         closed.setattr("sys.stdout", None)
-        result = run_script("main.py", str(DATA_FILE))
+        result = run_script(*MAIN)
 
     assert result.code == 0
     assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
@@ -292,10 +293,8 @@ def test_errors_go_to_stdout_when_stderr_is_closed(
 
     with monkeypatch.context() as closed:
         closed.setattr("sys.stderr", None)
-        retried = run_script("main.py", str(DATA_FILE), "embed")
-        unknown = run_script(
-            "main.py", str(DATA_FILE), "search", "--user", "okänd", "--query", "a",
-        )
+        retried = run_script(*MAIN, "embed")
+        unknown = run_script(*MAIN, "search", "--user", "okänd", "--query", "a")
 
     assert retried.code == 0
     assert retried.out.splitlines()[:2] == [
@@ -307,75 +306,69 @@ def test_errors_go_to_stdout_when_stderr_is_closed(
     assert (unknown.code, unknown.out) == (1, "Okänd användare: okänd\n")
 
 
-@pytest.mark.parametrize(
-    ("command", "dotenv_path"),
-    [
-        (["main.py", str(DATA_FILE), "embed"], None),
-        (["check_leaks.py"], ROOT / ".env"),
-    ],
-)
-def test_the_key_can_come_from_dotenv(
+@pytest.mark.parametrize("in_environment", [False, True])
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_the_key_comes_from_the_environment_before_dotenv(
     dotenv_key: DotenvKey,
     run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
     command: list[str],
-    dotenv_path: Path | None,
+    *,
+    in_environment: bool,
 ) -> None:
+    key = API_KEY if in_environment else DOTENV_KEY
+    if in_environment:
+        monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
+
     result = run_script(*command)
 
     assert result.code == 0
-    assert dotenv_key.paths == [dotenv_path]
+    expected_path = ROOT / ".env" if command == ["check_leaks.py"] else None
+    assert dotenv_key.paths == [expected_path]
     requests = dotenv_key.openai.requests
     assert {request["headers"]["Authorization"] for request in requests} == {
-        f"Bearer {DOTENV_KEY}",
+        f"Bearer {key}",
     }
-    assert key_fragments_in(result.shown, DOTENV_KEY) == []
+    assert key_fragments_in(result.shown, key) == []
 
 
 def test_search_lists_visible_chunks(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py",
-        str(DATA_FILE),
-        "search",
-        "--user",
-        "revisor.extern",
-        "--query",
-        "nv-",
-    )
+    result = run_script(*MAIN, "search", "--user", "revisor.extern", "--query", "nv-")
 
     assert result.code == 0
     assert result.out == "DOC-007-p6-c0\nDOC-010-p9-c0\n2 träffar\n"
 
 
-def test_search_for_unknown_user_exits_with_one(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py", str(DATA_FILE), "search", "--user", "okänd", "--query", "a",
-    )
+@pytest.mark.usefixtures("no_dotenv")
+@pytest.mark.parametrize("command", ["search", "semantic"])
+def test_an_unknown_user_exits_with_one_before_the_key_is_read(
+    run_script: ScriptRunner,
+    command: str,
+) -> None:
+    result = run_script(*MAIN, command, "--user", "okänd", "--query", "a")
 
     assert (result.code, result.out, result.err) == (1, "", "Okänd användare: okänd\n")
 
 
-def test_search_on_invalid_documents_exits_with_one(
+@pytest.mark.parametrize("command", ["search", "embed", "semantic"])
+def test_invalid_documents_exit_with_one(
+    openai: FakeOpenAI,
     run_script: ScriptRunner,
     tmp_path: Path,
+    command: str,
 ) -> None:
     data = clean_data()
     data["documents"][0]["size_kb"] = "1"
+    arguments = [] if command == "embed" else ["--user", "per.vall", "--query", "a"]
 
-    result = run_script(
-        "main.py",
-        write_data(tmp_path, data),
-        "search",
-        "--user",
-        "per.vall",
-        "--query",
-        "a",
-    )
+    result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
 
-    assert result.code == 1
+    assert (result.code, result.out) == (1, "")
     assert result.err == (
         "Dokumenten kunde inte chunkas: documents[0] (DOC-001): "
         "fältet 'size_kb' måste vara ett heltal\n"
     )
+    assert openai.requests == []
 
 
 @pytest.mark.usefixtures("no_dotenv")
@@ -383,17 +376,20 @@ def test_search_on_invalid_documents_exits_with_one(
 @pytest.mark.parametrize(
     "command", [["embed"], ["semantic", "--user", "per.vall", "--query", "a"]],
 )
-def test_api_commands_need_a_key(
+def test_api_commands_need_a_key_before_they_read_the_documents(
     run_script: ScriptRunner,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     command: list[str],
     *,
     empty_key: bool,
 ) -> None:
     if empty_key:
         monkeypatch.setenv("OPENAI_API_KEY", "")
+    data = clean_data()
+    del data["documents"][0]["id"]
 
-    result = run_script("main.py", str(DATA_FILE), *command)
+    result = run_script("main.py", write_data(tmp_path, data), *command)
 
     assert (result.code, result.out, result.err) == (
         1,
@@ -402,26 +398,10 @@ def test_api_commands_need_a_key(
     )
 
 
-@pytest.mark.usefixtures("no_dotenv")
-def test_semantic_checks_the_user_before_the_key(run_script: ScriptRunner) -> None:
+@pytest.mark.parametrize("top_k", ["0", "-1"])
+def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner, top_k: str) -> None:
     result = run_script(
-        "main.py", str(DATA_FILE), "semantic", "--user", "okänd", "--query", "a",
-    )
-
-    assert (result.code, result.err) == (1, "Okänd användare: okänd\n")
-
-
-def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py",
-        str(DATA_FILE),
-        "semantic",
-        "--user",
-        "per.vall",
-        "--query",
-        "a",
-        "--top-k",
-        "0",
+        *MAIN, "semantic", "--user", "per.vall", "--query", "a", "--top-k", top_k,
     )
 
     assert result.code == 2
@@ -429,21 +409,18 @@ def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner) -> None:
 
 
 @pytest.mark.usefixtures("openai")
-def test_semantic_accepts_top_k_one(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py",
-        str(DATA_FILE),
-        "semantic",
-        "--user",
-        "per.vall",
-        "--query",
-        "a",
-        "--top-k",
-        "1",
-    )
+@pytest.mark.parametrize(("top_k", "hits"), [([], 5), (["--top-k", "1"], 1)])
+def test_semantic_shows_top_k_hits_and_five_by_default(
+    run_script: ScriptRunner,
+    top_k: list[str],
+    hits: int,
+) -> None:
+    result = run_script(*MAIN, "semantic", "--user", "per.vall", "--query", "a", *top_k)
 
+    lines = result.out.splitlines()
     assert (result.code, result.err) == (0, "")
-    assert result.out.endswith("\n1 träffar\n")
+    assert len(lines) == hits + 1
+    assert lines[-1] == f"{hits} träffar"
 
 
 @pytest.mark.parametrize(
@@ -462,15 +439,15 @@ def test_missing_or_unknown_arguments_exit_with_two(
     run_script: ScriptRunner,
     arguments: list[str],
 ) -> None:
-    result = run_script("main.py", str(DATA_FILE), *arguments)
+    result = run_script(*MAIN, *arguments)
 
     assert (result.code, result.out) == (2, "")
     assert "error: " in result.err
 
 
 def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -> None:
-    first = run_script("main.py", str(DATA_FILE), "embed")
-    second = run_script("main.py", str(DATA_FILE), "embed")
+    first = run_script(*MAIN, "embed")
+    second = run_script(*MAIN, "embed")
 
     assert first.out.splitlines()[:6] == [
         "Modell: text-embedding-3-small",
@@ -491,32 +468,29 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
         assert key_fragments_in(run.shown) == []
 
 
-def test_semantic_ranks_only_what_the_user_may_see(
-    openai: FakeOpenAI,
-    run_script: ScriptRunner,
-) -> None:
+@pytest.mark.usefixtures("openai")
+def test_semantic_ranks_only_what_the_user_may_see(run_script: ScriptRunner) -> None:
     result = run_script(
-        "main.py",
-        str(DATA_FILE),
-        "semantic",
-        "--user",
-        "revisor.extern",
-        "--query",
-        "lön",
-        "--top-k",
-        "10",
+        *MAIN, "semantic", "--user", "revisor.extern", "--query", "lön",
+        "--top-k", "10",
     )
 
-    lines = result.out.splitlines()
-    assert result.code == 0
-    assert lines[-1] == "6 träffar"
-    assert {line.split()[1].split("-p")[0] for line in lines[:-1]} == {
-        "DOC-007",
-        "DOC-010",
-    }
-    scores = [float(line.split()[0]) for line in lines[:-1]]
-    assert scores == sorted(scores, reverse=True)
-    assert openai.requests[-1]["json"]["input"] == ["lön"]
+    assert (result.code, result.err) == (0, "")
+    assert result.out == (
+        "0.960  DOC-007-p6-c0  MARKÖR NV-07 Kvartalsrapporten avser perioden "
+        "1 juli\u201330 september 2026 och har s\n"
+        "0.845  DOC-010-p9-c2  chefen och ekonomichefen senast tre bankdagar "
+        "före utbetalning. Den genomsnittli\n"
+        "0.798  DOC-010-p9-c1  t med separat behörighet. Därutöver finns en "
+        "checkkredit på 15 miljoner kronor k\n"
+        "0.796  DOC-010-p9-c0  MARKÖR NV-10 Dokumentet beskriver företagets "
+        "bankkonton, behörigheter och betalf\n"
+        "0.774  DOC-007-p6-c1  elseresultatet blev 6,9 miljoner kronor, "
+        "motsvarande en rörelsemarginal på 6,6 p\n"
+        "0.675  DOC-007-p6-c2  ,2 miljoner kronor. Under kvartalet amorterades "
+        "3 miljoner kronor på det långfri\n"
+        "6 träffar\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -527,7 +501,7 @@ def test_semantic_ranks_only_what_the_user_may_see(
         (API_COMMANDS[2], f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
     ],
 )
-def test_api_failure_exits_with_one_without_the_key_or_the_body(
+def test_a_rejected_key_exits_with_one_without_the_key_or_the_body(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
     command: list[str],
@@ -536,7 +510,7 @@ def test_api_failure_exits_with_one_without_the_key_or_the_body(
 ) -> None:
     body = {
         "error": {
-            "code": "invalid_api_key",
+            "code": API_KEY,
             "message": f"Incorrect API key provided: {API_KEY}",
         },
     }
@@ -545,12 +519,13 @@ def test_api_failure_exits_with_one_without_the_key_or_the_body(
     result = run_script(*command)
 
     assert (result.code, result.out, result.err) == (1, out, err)
+    assert key_fragments_in(result.shown) == []
     assert len(openai.requests) == 1
 
 
-@pytest.mark.parametrize("status", [401, 429, 500])
+@pytest.mark.parametrize("status", [429, 500])
 @pytest.mark.parametrize("command", API_COMMANDS)
-def test_a_key_in_the_error_code_stays_out_of_the_output(
+def test_a_key_in_the_error_code_stays_out_of_every_retry(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
     command: list[str],
@@ -567,86 +542,18 @@ def test_a_key_in_the_error_code_stays_out_of_the_output(
     result = run_script(*command)
 
     assert result.code == 1
-    assert f"status {status}, kod dold" in result.shown
+    assert f"gav upp efter 3 försök: status {status}, kod dold" in result.shown
     assert key_fragments_in(result.shown) == []
 
 
 @pytest.mark.parametrize("command", API_COMMANDS)
-def test_every_request_carries_the_key_from_the_environment(
+def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
     openai: FakeOpenAI,
-    run_script: ScriptRunner,
-    command: list[str],
-) -> None:
-    result = run_script(*command)
-
-    assert result.code == 0
-    assert openai.requests
-    assert {request["headers"]["Authorization"] for request in openai.requests} == {
-        f"Bearer {API_KEY}",
-    }
-
-
-@pytest.mark.parametrize("command", API_COMMANDS)
-def test_the_environment_wins_over_dotenv(
-    dotenv_key: DotenvKey,
     run_script: ScriptRunner,
     monkeypatch: pytest.MonkeyPatch,
     command: list[str],
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
-
-    result = run_script(*command)
-
-    assert result.code == 0
-    assert len(dotenv_key.paths) == 1
-    requests = dotenv_key.openai.requests
-    assert {request["headers"]["Authorization"] for request in requests} == {
-        f"Bearer {API_KEY}",
-    }
-
-
-def test_semantic_query_is_never_cached(
-    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path,
-) -> None:
-    run_script(
-        "main.py",
-        str(DATA_FILE),
-        "semantic",
-        "--user",
-        "per.vall",
-        "--query",
-        "hemlig fråga",
-    )
-
-    cache = json.loads(
-        (tmp_path / "cache" / "embeddings.json").read_text(encoding="utf-8"),
-    )
-    assert len(cache) == 90
-    assert cache_key("hemlig fråga") not in cache
-    assert openai.requests[-1]["json"]["input"] == ["hemlig fråga"]
-
-
-@pytest.mark.parametrize("command", API_COMMANDS)
-def test_the_key_goes_only_to_openai_and_never_to_the_output(
-    openai: FakeOpenAI,
-    run_script: ScriptRunner,
-    command: list[str],
-) -> None:
-    result = run_script(*command)
-
-    assert result.code == 0
-    assert {request["url"] for request in openai.requests} == {
-        "https://api.openai.com/v1/embeddings",
-    }
-    assert key_fragments_in(result.shown) == []
-
-
-@pytest.mark.parametrize("command", API_COMMANDS)
-def test_retries_go_to_openai_with_the_same_key_and_stay_out_of_the_output(
-    openai: FakeOpenAI,
-    run_script: ScriptRunner,
-    command: list[str],
-) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
     openai.responses.extend(
         [httpx.Response(500, json={}), httpx.ConnectError("refused")],
     )
@@ -658,49 +565,22 @@ def test_retries_go_to_openai_with_the_same_key_and_stay_out_of_the_output(
     assert {
         (request["url"], request["headers"]["Authorization"])
         for request in openai.requests
-    } == {("https://api.openai.com/v1/embeddings", f"Bearer {API_KEY}")}
+    } == {("https://api.openai.com/v1/embeddings", f"Bearer  {API_KEY} ")}
     assert "försök 2/3 misslyckades: ConnectError" in result.out + result.err
     assert key_fragments_in(result.shown) == []
 
 
-@pytest.mark.parametrize("command", API_COMMANDS)
-def test_the_key_is_sent_exactly_as_read(
-    openai: FakeOpenAI,
-    run_script: ScriptRunner,
-    monkeypatch: pytest.MonkeyPatch,
-    command: list[str],
+def test_semantic_query_is_never_cached(
+    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
-    openai.responses.append(httpx.Response(500, json={}))
+    run_script(*MAIN, "semantic", "--user", "per.vall", "--query", "hemlig fråga")
 
-    result = run_script(*command)
-
-    assert result.code == 0
-    assert len(openai.requests) > 1
-    assert {request["headers"]["Authorization"] for request in openai.requests} == {
-        f"Bearer  {API_KEY} ",
-    }
-
-
-@pytest.mark.usefixtures("no_dotenv")
-@pytest.mark.parametrize(
-    "command", [["embed"], ["semantic", "--user", "per.vall", "--query", "a"]],
-)
-def test_a_missing_key_is_reported_before_invalid_documents(
-    run_script: ScriptRunner,
-    tmp_path: Path,
-    command: list[str],
-) -> None:
-    data = clean_data()
-    del data["documents"][0]["id"]
-
-    result = run_script("main.py", write_data(tmp_path, data), *command)
-
-    assert (result.code, result.out, result.err) == (
-        1,
-        "",
-        "OPENAI_API_KEY saknas i miljön eller .env\n",
+    cache = json.loads(
+        (tmp_path / "cache" / "embeddings.json").read_text(encoding="utf-8"),
     )
+    assert len(cache) == 90
+    assert cache_key("hemlig fråga") not in cache
+    assert openai.requests[-1]["json"]["input"] == ["hemlig fråga"]
 
 
 @pytest.mark.usefixtures("openai")
@@ -720,51 +600,10 @@ def test_a_user_without_groups_sees_nothing(
     assert (result.code, result.out, result.err) == (0, "0 träffar\n", "")
 
 
-@pytest.mark.usefixtures("openai")
-def test_semantic_shows_five_hits_by_default(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py", str(DATA_FILE), "semantic", "--user", "per.vall", "--query", "a",
-    )
-
-    lines = result.out.splitlines()
-    assert result.code == 0
-    assert len(lines) == 6
-    assert lines[-1] == "5 träffar"
-
-
-@pytest.mark.usefixtures("openai")
-def test_semantic_prints_score_id_and_a_short_excerpt(run_script: ScriptRunner) -> None:
-    result = run_script(
-        "main.py",
-        str(DATA_FILE),
-        "semantic",
-        "--user",
-        "revisor.extern",
-        "--query",
-        "lön",
-        "--top-k",
-        "3",
-    )
-
-    assert result.out == (
-        "0.960  DOC-007-p6-c0  MARKÖR NV-07 Kvartalsrapporten avser perioden "
-        "1 juli\u201330 september 2026 och har s\n"
-        "0.845  DOC-010-p9-c2  chefen och ekonomichefen senast tre bankdagar "
-        "före utbetalning. Den genomsnittli\n"
-        "0.798  DOC-010-p9-c1  t med separat behörighet. Därutöver finns en "
-        "checkkredit på 15 miljoner kronor k\n"
-        "3 träffar\n"
-    )
-
-
-def _no_sleep(_seconds: float) -> None:
-    return None
-
-
 @pytest.fixture
 def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
     monkeypatch.setattr(httpx, "post", FakeOpenAI().post)
-    monkeypatch.setattr("time.sleep", _no_sleep)
+    monkeypatch.setattr("time.sleep", no_sleep)
     monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
     monkeypatch.chdir(tmp_path)
     paths: list[Path] = []
@@ -795,3 +634,4 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     assert result.code == 0
     assert set(cache_paths) == {CACHE_FILE}
     assert list(tmp_path.iterdir()) == []
+

@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage="usage: scripts/lock_mutants.sh <ref>..."
+if [ "$#" -lt 1 ]; then
+    printf '%s\n' "$usage" >&2
+    exit 2
+fi
+
+repo="$(git rev-parse --show-toplevel)"
+python="$repo/.venv/bin/python"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+jobs="$(nproc 2>/dev/null || printf '4')"
+
+(cd "$repo" && uv sync --locked --quiet)
+
+E=src/permission_aware_rag/embeddings.py
+R=src/permission_aware_rag/retrieval.py
+P=src/permission_aware_rag/__init__.py
+M=main.py
+C=check_leaks.py
+
+mutants=(
+    "key-in-retry-line|$E|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
+    "key-in-give-up|$E|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
+    "key-as-error-code|$E|    return HIDDEN_CODE|    return str(code)"
+    "error-code-unchecked|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|isinstance(code, str)"
+    "key-in-log|$E|    body = {\"model\": model|    __import__(\"logging\").getLogger(__name__).warning(api_key)
+    body = {\"model\": model"
+    "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
+    "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
+    "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
+    "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
+    "key-on-leak-check-stdout|$C|        index = build_index(chunks, api_key, CACHE_PATH)|        write_line(api_key)
+        index = build_index(chunks, api_key, CACHE_PATH)"
+    "wrong-host|$E|\"https://api.openai.com/v1/embeddings\"|\"https://api.openai.com.example/v1/embeddings\""
+    "wrong-host-on-retry|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if attempt == 1 else \"http://api.openai.com/v1/embeddings\", headers=headers,"
+    "key-stripped-in-header|$E|f\"Bearer {api_key}\"|f\"Bearer {api_key.strip()}\""
+    "key-stripped-on-retry|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if attempt == 1 else {\"Authorization\": f\"Bearer {api_key.strip()}\"},"
+    "wrong-host-after-timeout|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if last_failure != \"ReadTimeout\" else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
+    "key-changed-after-timeout|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if last_failure != \"ReadTimeout\" else {\"Authorization\": f\"Bearer {api_key[:-1]}\"},"
+    "key-stripped-in-main|$M|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
+    "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
+    "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
+    "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
+    "key-stripped-for-leak-check-queries|$C|for doc in documents], api_key)|for doc in documents], api_key.strip())"
+    "main-cache-in-working-directory|$M|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
+    "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
+    "index-cache-in-working-directory|$R|[chunk.text for chunk in chunks], api_key, cache_path,|[chunk.text for chunk in chunks], api_key, Path(\".cache/embeddings.json\"),"
+    "temporary-cache-file-in-working-directory|$E|tmp_path = path.with_name(path.name + \".tmp\")|tmp_path = Path(path.name + \".tmp\")"
+    "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
+    sys.exit(2)"
+    "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"
+    "negative-top-k-reaches-ranking|$M|args.top_k < 1:|args.top_k == 0:"
+    "top-k-error-exits-one|$M|parser.error(\"--top-k måste vara minst 1\")|_fail(\"--top-k måste vara minst 1\")"
+    "unchunkable-report-exits-three|$M|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")
+    if \"kunde inte chunkas\" in text:
+        sys.exit(3)"
+    "embed-skips-the-chunk-check|$M|    chunks = _chunks_or_exit(data)
+    try:
+        vectors|    chunks = chunk_all(load_documents(data))
+    try:
+        vectors"
+    "semantic-skips-the-chunk-check|$M|    chunks = _chunks_or_exit(data)
+    try:
+        index|    chunks = chunk_all(load_documents(data))
+    try:
+        index"
+    "unknown-user-exits-zero|$M|        _fail(f\"Okänd användare: {username}\")|        write_line(f\"Okänd användare: {username}\", sys.stderr)
+        sys.exit(0)"
+    "missing-key-exits-zero|$M|        _fail(\"OPENAI_API_KEY saknas i miljön eller .env\")|        write_line(\"OPENAI_API_KEY saknas i miljön eller .env\", sys.stderr)
+        sys.exit(0)"
+    "embed-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
+
+    dimensions|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
+        sys.exit(0)
+
+    dimensions"
+    "semantic-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
+
+    results|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
+        sys.exit(0)
+
+    results"
+    "leak-check-missing-key-exits-zero|$C|kan inte köras\")
+        sys.exit(1)|kan inte köras\")
+        sys.exit(0)"
+    "leak-check-api-failure-exits-zero|$C|misslyckades: {error}\")
+        sys.exit(1)|misslyckades: {error}\")
+        sys.exit(0)"
+    "leak-check-findings-exit-zero|$C|    if any_error:
+        sys.exit(1)|    if any_error:
+        sys.exit(0)"
+    "leak-check-ignores-a-failing-user|$C|            any_error = True
+|            any_error = False
+"
+    "leak-check-ignores-unknown-verified-users|$C|        any_error = True
+        write_line|        write_line"
+    "transient-429-with-a-hidden-code-fails|$E|code in PERMANENT_429_CODES:|(code in PERMANENT_429_CODES or code == HIDDEN_CODE):"
+    "package-entry-exits-one|$P|    write_line(\"Hello from permission-aware-rag!\")|    write_line(\"Hello from permission-aware-rag!\")
+    return 1"
+)
+
+apply_mutant() {
+    local tree="$1" file="$2" old="$3" new="$4"
+    local text rest
+    text="$(cat "$tree/$file"; printf 'x')"
+    text="${text%x}"
+    if [[ "$text" != *"$old"* ]]; then
+        printf 'mutant does not apply to %s: %s\n' "$file" "$old" >&2
+        return 1
+    fi
+    rest="${text#*"$old"}"
+    if [[ "$rest" == *"$old"* ]]; then
+        printf 'mutant matches %s more than once: %s\n' "$file" "$old" >&2
+        return 1
+    fi
+    printf '%s' "${text/"$old"/"$new"}" > "$tree/$file"
+}
+
+run_tests() {
+    local tree="$1"
+    (cd "$tree" && env -u OPENAI_API_KEY PYTHONPATH="$tree/src:$tree" \
+        PYTHONDONTWRITEBYTECODE=1 "$python" -m pytest -x -q -p no:cacheprovider > "$tree/.pytest.log" 2>&1)
+}
+
+judge() {
+    local side="$1" index="$2"
+    local spec="${mutants[$index]}"
+    local rest="${spec#*|}"
+    local file="${rest%%|*}"
+    rest="${rest#*|}"
+    local old="${rest%%|*}" new="${rest#*|}"
+    local tree="$work/$side/mutant-$index"
+    cp -R "$work/$side/app" "$tree"
+    apply_mutant "$tree" "$file" "$old" "$new" || { printf 'stale\n' > "$work/$side/result-$index"; return 0; }
+    if ! "$python" -m py_compile "$tree/$file" 2> /dev/null; then
+        printf 'broken\n' > "$work/$side/result-$index"
+        return 0
+    fi
+    if run_tests "$tree"; then
+        printf 'SURVIVED\n' > "$work/$side/result-$index"
+    else
+        printf 'killed\n' > "$work/$side/result-$index"
+    fi
+    rm -rf "$tree"
+}
+
+sides=()
+for ref in "$@"; do
+    side="side-${#sides[@]}"
+    sides+=("$side")
+    mkdir -p "$work/$side/app"
+    git -C "$repo" archive "$ref" | tar -xf - -C "$work/$side/app"
+    git -C "$repo" rev-parse "$ref" > "$work/$side/sha"
+    if ! run_tests "$work/$side/app"; then
+        printf 'the tests fail at %s without a mutant\n' "$ref" >&2
+        cat "$work/$side/app/.pytest.log" >&2
+        exit 1
+    fi
+    grep -E '^[0-9]+ passed' "$work/$side/app/.pytest.log" | sed 's/ in .*//' > "$work/$side/count"
+done
+
+export -f apply_mutant run_tests judge
+export work python
+for side in "${sides[@]}"; do
+    for index in "${!mutants[@]}"; do
+        printf '%s %s\n' "$side" "$index"
+    done
+done | MUTANTS="$(declare -p mutants)" xargs -P "$jobs" -n 2 bash -c 'eval "$MUTANTS"; judge "$1" "$2"' judge
+
+header="mutant"
+for position in "${!sides[@]}"; do
+    header+="	$(cut -c1-7 "$work/${sides[$position]}/sha")"
+done
+printf '%s\n' "$header"
+failed=0
+last="${sides[-1]}"
+for index in "${!mutants[@]}"; do
+    row="${mutants[$index]%%|*}"
+    for side in "${sides[@]}"; do
+        row+="	$(cat "$work/$side/result-$index")"
+    done
+    printf '%s\n' "$row"
+    if [ "$(cat "$work/$last/result-$index")" != killed ]; then
+        failed=1
+    fi
+done
+for side in "${sides[@]}"; do
+    printf '%s %s: %s of %s mutants killed, tests %s\n' "$side" "$(cat "$work/$side/sha")" \
+        "$(grep -c '^killed$' "$work"/"$side"/result-* | awk -F: '{ sum += $2 } END { print sum }')" \
+        "${#mutants[@]}" "$(cat "$work/$side/count")"
+done
+if [ "$failed" -ne 0 ]; then
+    printf 'LOCK WEAK: a mutant survives or does not apply at %s\n' "$(cat "$work/$last/sha")"
+    exit 1
+fi
+printf 'LOCK HOLDS at %s\n' "$(cat "$work/$last/sha")"

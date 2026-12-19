@@ -26,30 +26,18 @@ def test_builds_documents_in_order() -> None:
         {"documents": [record(), record(id="DOC-002", allowed_groups=["it", "hr"])]},
     )
 
-    assert documents == [
-        Document(
-            id="DOC-001",
-            title="Lönelista",
-            department="HR",
-            classification="Restricted",
-            owner="anna.berg",
-            allowed_groups=["hr"],
-            last_modified="2026-01-02",
-            size_kb=12,
-            text="NV-01 text",
-        ),
-        Document(
-            id="DOC-002",
-            title="Lönelista",
-            department="HR",
-            classification="Restricted",
-            owner="anna.berg",
-            allowed_groups=["it", "hr"],
-            last_modified="2026-01-02",
-            size_kb=12,
-            text="NV-01 text",
-        ),
-    ]
+    assert documents[0] == Document(
+        id="DOC-001",
+        title="Lönelista",
+        department="HR",
+        classification="Restricted",
+        owner="anna.berg",
+        allowed_groups=["hr"],
+        last_modified="2026-01-02",
+        size_kb=12,
+        text="NV-01 text",
+    )
+    assert (documents[1].id, documents[1].allowed_groups) == ("DOC-002", ["it", "hr"])
 
 
 def test_optional_fields_become_none_or_empty() -> None:

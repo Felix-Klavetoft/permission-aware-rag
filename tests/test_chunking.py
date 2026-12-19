@@ -23,20 +23,19 @@ def document(doc_id: str, text: str) -> Document:
     )
 
 
-def test_overlapping_windows_cover_the_whole_text() -> None:
-    assert chunk_text("abcdefghij", 4, 1) == ["abcd", "defg", "ghij"]
-
-
-def test_last_window_may_be_short() -> None:
-    assert chunk_text("abcdefgh", 4, 1) == ["abcd", "defg", "gh"]
-
-
-def test_short_text_is_one_chunk() -> None:
-    assert chunk_text("abc", 4, 0) == ["abc"]
-
-
-def test_empty_text_has_no_chunks() -> None:
-    assert chunk_text("", 4, 0) == []
+@pytest.mark.parametrize(
+    ("text", "overlap", "windows"),
+    [
+        ("abcdefghij", 1, ["abcd", "defg", "ghij"]),
+        ("abcdefgh", 1, ["abcd", "defg", "gh"]),
+        ("abc", 0, ["abc"]),
+        ("", 0, []),
+    ],
+)
+def test_overlapping_windows_of_four_cover_the_whole_text(
+    text: str, overlap: int, windows: list[str],
+) -> None:
+    assert chunk_text(text, 4, overlap) == windows
 
 
 @pytest.mark.parametrize(
