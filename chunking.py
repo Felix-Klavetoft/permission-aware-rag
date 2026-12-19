@@ -1,18 +1,18 @@
-from models import Chunk
+from models import Chunk, Document
 
 CHUNK_SIZE = 600
 
 
-def chunk_text(text, size, overlap):
+def chunk_text(text: str, size: int, overlap: int) -> list[str]:
     if size <= 0 or overlap < 0:
-        raise ValueError(
-            "size måste vara större än 0 och overlap får inte vara negativt"
-        )
+        msg = "size måste vara större än 0 och overlap får inte vara negativt"
+        raise ValueError(msg)
     if overlap >= size:
-        raise ValueError("overlap måste vara mindre än size")
+        msg = "overlap måste vara mindre än size"
+        raise ValueError(msg)
     if not text:
         return []
-    chunks = []
+    chunks: list[str] = []
     start = 0
     while True:
         chunks.append(text[start:start + size])
@@ -22,11 +22,12 @@ def chunk_text(text, size, overlap):
     return chunks
 
 
-def chunk_document(doc, position, size=CHUNK_SIZE, overlap=100):
+def chunk_document(
+    doc: Document, position: int, size: int = CHUNK_SIZE, overlap: int = 100,
+) -> list[Chunk]:
     pieces = chunk_text(doc.text, size, overlap)
-    result = []
-    for index, piece in enumerate(pieces):
-        chunk = Chunk(
+    return [
+        Chunk(
             chunk_id=f"{doc.id}-p{position}-c{index}",
             doc_id=doc.id,
             title=doc.title,
@@ -35,12 +36,12 @@ def chunk_document(doc, position, size=CHUNK_SIZE, overlap=100):
             index=index,
             text=piece,
         )
-        result.append(chunk)
-    return result
+        for index, piece in enumerate(pieces)
+    ]
 
 
-def chunk_all(documents):
-    result = []
+def chunk_all(documents: list[Document]) -> list[Chunk]:
+    result: list[Chunk] = []
     for position, doc in enumerate(documents):
         result.extend(chunk_document(doc, position))
     return result

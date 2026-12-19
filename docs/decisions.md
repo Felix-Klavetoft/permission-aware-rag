@@ -155,3 +155,25 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Verifierat larm:** med `visible_chunks` tillfälligt ersatt av `return chunks` blev det 42, 42, 39, 24, 39, 51 och 84 läckta chunkar för de sju användarna, vilket är exakt 90 minus synliga chunkar och stämde med förutsägelsen (`revisor.extern`: 90 − 6 = 84). Exit 1. Utan sabotage är alla OK och exit 0.
 
 **Konsekvens:** `check_leaks.py` kräver nu `OPENAI_API_KEY` och gör ett API-anrop för de 30 titlarna. Saknas nyckeln eller misslyckas anropet blir det FEL och exit 1, inte en tyst överhoppad kontroll.
+
+## 2026-12-19: Filargumentet öppnas med `Path.open`
+
+**Beslut:** `load_json_file` i `main.py` öppnar filen med `Path(file_path).open(encoding="utf-8")`. Inga omvägar runt lint-regler: koden följer regeln, eller så stängs den av öppet i konfigurationen. Här följer koden PTH123.
+
+**Varför inte avstängd regel:** koden har inga kommentarer, och `# noqa` räknas som en. Regeln hade bara gått att stänga av för en hel fil eller hela projektet, och det är mer än en rad behöver.
+
+**Beteendeändring:** den gäller varje sökväg som `Path` normaliserar, till exempel ett avslutande `/`, ett avslutande `/.` och `""`. Förut gav `main.py data/documents.json/` och `main.py data/documents.json/.` en traceback och exit 1. Nu skrivs rapporten och exit är 0. `main.py ""` gav "Filen '' hittades inte." och exit 1. Nu ger det en traceback (`IsADirectoryError`, på Windows `PermissionError`) och exit 1.
+
+**Kontroll:** `test_file_argument_is_opened_as_a_path` i `tests/test_cli.py` låser de tre fallen.
+
+## 2026-12-19: `write_line` är den enda vägen till stdout och stderr
+
+**Beslut:** `write_line` i `src/permission_aware_rag/console.py` är projektets enda väg till stdout och stderr. Det räknas som att Ruff-regeln T201 följs, inte som en omväg. `print` och direkta `sys.stdout.write` eller `sys.stderr.write` utanför `console.py` är förbjudna, även i paketet och i testerna.
+
+**Varför:** ett CLI måste skriva ut, och en enda funktion för det är lättare att testa än `print` spritt i koden. `write_line` gör samma två skrivningar som `print` och ingenting när strömmen är `None`.
+
+**Varför i paketet:** paketet `permission_aware_rag` får inte importera modulerna i repots rot, enligt kontraktet för import-linter. `console.py` ligger därför i paketet, så att både paketets `main()` och skripten i roten skriver med samma funktion.
+
+**Beteendeändring:** skripten i roten (`main.py`, `check_leaks.py` och `embeddings.py`) importerar `permission_aware_rag.console` och kräver därför att projektet är installerat i miljön. Förut räckte httpx, pydantic och python-dotenv. Med `uv sync` och `uv run`, som installerar projektet, beter sig skripten som förut. Med `uv sync --no-install-project` ger de `ModuleNotFoundError: No module named 'permission_aware_rag'` och exit 1.
+
+**Kontroll:** `test_only_console_writes_to_stdout_and_stderr` i `tests/test_console.py` läser alla `.py`-filer i roten, i `src/` och i `tests/` och faller för varje `print` och varje `write` eller `writelines` på `sys.stdout`, `sys.stderr`, `sys.__stdout__` och `sys.__stderr__` utanför `console.py`. Testet föll på `src/permission_aware_rag/__init__.py:6`, `:7` och `tests/conftest.py:163` innan de skrevs om.

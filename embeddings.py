@@ -3,19 +3,21 @@ import json
 import sys
 import time
 from pathlib import Path
+lazy from collections.abc import Sequence
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from permission_aware_rag.console import write_line
+
 EMBEDDING_MODEL = "text-embedding-3-small"
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
-# Relativt till filen, inte arbetskatalogen: annars skapas en ny cache
-# (utanför .gitignore) när main.py körs från en annan mapp.
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 BATCH_SIZE = 32
+HTTP_BAD_REQUEST = 400
+HTTP_TOO_MANY_REQUESTS = 429
+HTTP_SERVER_ERROR = 500
 
-# 429-koder för slut på kredit, kvot eller utgiftstak. Ett nytt försök hjälper
-# inte, till skillnad från vanlig rate limit (429 utan kod eller med slow_down).
 PERMANENT_429_CODES = {
     "insufficient_quota",
     "credit_balance_exhausted",
@@ -24,6 +26,10 @@ PERMANENT_429_CODES = {
     "api_key_spend_limit_exceeded",
     "organization_usage_limit_exceeded",
 }
+
+
+Vector = list[float]
+Cache = dict[str, Vector]
 
 
 class EmbeddingItem(BaseModel):
@@ -45,15 +51,54 @@ class EmbeddingError(Exception):
     pass
 
 
-def _error_code(response):
-    # Bara error.code, aldrig message eller hela kroppen: 401-svaret upprepar nyckeln.
+def _error_code(response: httpx.Response) -> object:
     try:
         return response.json()["error"]["code"]
     except (ValueError, KeyError, TypeError):
         return None
 
 
-def embed_texts(texts, api_key, model=EMBEDDING_MODEL, max_attempts=3, timeout=30.0):
+def _retryable_failure(response: httpx.Response) -> str | None:
+    status = response.status_code
+    code = _error_code(response) if status >= HTTP_BAD_REQUEST else None
+    if status == HTTP_TOO_MANY_REQUESTS and code in PERMANENT_429_CODES:
+        msg = f"status {status}, kod {code}"
+        raise EmbeddingError(msg)
+    if status == HTTP_TOO_MANY_REQUESTS or status >= HTTP_SERVER_ERROR:
+        return f"status {status}, kod {code}"
+    if status >= HTTP_BAD_REQUEST:
+        msg = f"status {status}, kod {code}"
+        raise EmbeddingError(msg)
+    return None
+
+
+def _parse_vectors(
+    response: httpx.Response, texts: Sequence[str],
+) -> tuple[list[Vector], int]:
+    status = response.status_code
+    try:
+        parsed = EmbeddingResponse.model_validate(response.json())
+    except ValidationError as error:
+        msg = f"status {status}, svaret hade fel form ({error.error_count()} fel)"
+        raise EmbeddingError(msg) from None
+    except ValueError:
+        msg = f"status {status}, svaret var inte JSON"
+        raise EmbeddingError(msg) from None
+    if len(parsed.data) != len(texts):
+        msg = f"fick {len(parsed.data)} vektorer för {len(texts)} texter"
+        raise EmbeddingError(msg)
+    items = sorted(parsed.data, key=lambda item: item.index)
+    vectors = [item.embedding for item in items]
+    return vectors, parsed.usage.total_tokens
+
+
+def embed_texts(
+    texts: Sequence[str],
+    api_key: str,
+    model: str = EMBEDDING_MODEL,
+    max_attempts: int = 3,
+    timeout: float = 30.0,
+) -> tuple[list[Vector], int]:
     headers = {"Authorization": f"Bearer {api_key}"}
     body = {"model": model, "input": list(texts)}
     last_failure = None
@@ -61,83 +106,62 @@ def embed_texts(texts, api_key, model=EMBEDDING_MODEL, max_attempts=3, timeout=3
     for attempt in range(1, max_attempts + 1):
         try:
             response = httpx.post(
-                OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout
+                OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout,
             )
         except httpx.TransportError as error:
             last_failure = type(error).__name__
         else:
-            status = response.status_code
-            code = _error_code(response) if status >= 400 else None
-            if status == 429 and code in PERMANENT_429_CODES:
-                raise EmbeddingError(f"status {status}, kod {code}")
-            if status == 429 or status >= 500:
-                last_failure = f"status {status}, kod {code}"
-            elif status >= 400:
-                raise EmbeddingError(f"status {status}, kod {code}")
-            else:
-                # Kort egen text: ValidationError innehåller delar av svaret.
-                try:
-                    parsed = EmbeddingResponse.model_validate(response.json())
-                except ValidationError as error:  # före ValueError: den är en underklass
-                    raise EmbeddingError(
-                        f"status {status}, svaret hade fel form ({error.error_count()} fel)"
-                    ) from None
-                except ValueError:
-                    raise EmbeddingError(f"status {status}, svaret var inte JSON") from None
-                if len(parsed.data) != len(texts):
-                    raise EmbeddingError(
-                        f"fick {len(parsed.data)} vektorer för {len(texts)} texter"
-                    )
-                items = sorted(parsed.data, key=lambda item: item.index)
-                vectors = [item.embedding for item in items]
-                return vectors, parsed.usage.total_tokens
+            last_failure = _retryable_failure(response)
+            if last_failure is None:
+                return _parse_vectors(response, texts)
 
-        print(f"försök {attempt}/{max_attempts} misslyckades: {last_failure}", file=sys.stderr)
+        write_line(
+            f"försök {attempt}/{max_attempts} misslyckades: {last_failure}",
+            sys.stderr,
+        )
         if attempt < max_attempts:
             time.sleep(2 ** (attempt - 1))
 
-    raise EmbeddingError(f"gav upp efter {max_attempts} försök: {last_failure}")
+    msg = f"gav upp efter {max_attempts} försök: {last_failure}"
+    raise EmbeddingError(msg)
 
 
-
-def embed_query(query, api_key, model=EMBEDDING_MODEL):
-    # Medvetet utan cache: frågor kan innehålla känslig information om
-    # användaren och upprepas sällan. Se docs/decisions.md.
+def embed_query(query: str, api_key: str, model: str = EMBEDDING_MODEL) -> Vector:
     vectors, _tokens = embed_texts([query], api_key, model=model)
     return vectors[0]
 
 
-def cache_key(text, model=EMBEDDING_MODEL):
-    # Modellen ingår i nyckeln så att vektorer från olika modeller aldrig blandas.
-    return hashlib.sha256(f"{model}\n{text}".encode("utf-8")).hexdigest()
+def cache_key(text: str, model: str = EMBEDDING_MODEL) -> str:
+    return hashlib.sha256(f"{model}\n{text}".encode()).hexdigest()
 
 
-def load_cache(path):
+def load_cache(path: str | Path) -> Cache:
     path = Path(path)
     if not path.exists():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_cache(path, cache):
+def save_cache(path: str | Path, cache: Cache) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Skriv till en temporär fil och byt sedan namn: avbryts skrivningen
-    # ligger den gamla cachen kvar hel i stället för en halv JSON-fil.
     tmp_path = path.with_name(path.name + ".tmp")
     tmp_path.write_text(json.dumps(cache), encoding="utf-8")
     tmp_path.replace(path)
 
 
 def embed_with_cache(
-    texts, api_key, cache_path=CACHE_PATH, model=EMBEDDING_MODEL, batch_size=BATCH_SIZE
-):
+    texts: Sequence[str],
+    api_key: str,
+    cache_path: str | Path = CACHE_PATH,
+    model: str = EMBEDDING_MODEL,
+    batch_size: int = BATCH_SIZE,
+) -> tuple[list[Vector], dict[str, int]]:
     cache = load_cache(cache_path)
     keys = [cache_key(text, model) for text in texts]
 
-    # Unika missar i inputordning: samma text två gånger skickas bara en gång.
-    missing = {}
-    for key, text in zip(keys, texts):
+    missing: dict[str, str] = {}
+    for key, text in zip(keys, texts, strict=False):
         if key not in cache and key not in missing:
             missing[key] = text
 
@@ -146,12 +170,10 @@ def embed_with_cache(
     for start in range(0, len(missing_keys), batch_size):
         batch_keys = missing_keys[start : start + batch_size]
         vectors, batch_tokens = embed_texts(
-            [missing[key] for key in batch_keys], api_key, model=model
+            [missing[key] for key in batch_keys], api_key, model=model,
         )
-        cache.update(zip(batch_keys, vectors))
+        cache.update(zip(batch_keys, vectors, strict=True))
         tokens += batch_tokens
-        # Spara efter varje batch så att redan betalda vektorer finns kvar
-        # om en senare batch misslyckas.
         save_cache(cache_path, cache)
 
     stats = {

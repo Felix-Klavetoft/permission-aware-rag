@@ -1,2 +1,5 @@
+from permission_aware_rag.console import write_line
+
+
 def main() -> None:
-    print("Hello from permission-aware-rag!")
+    write_line("Hello from permission-aware-rag!")

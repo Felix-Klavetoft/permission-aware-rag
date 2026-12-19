@@ -2,8 +2,10 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
+from typing import Any, NoReturn
 
 from dotenv import load_dotenv
 
@@ -16,24 +18,36 @@ from embeddings import (
     embed_with_cache,
 )
 from models import load_documents
+from permission_aware_rag.console import write_line
 from retrieval import build_index, search_for_user, semantic_search
+lazy from models import Chunk, Document
+
+RawDocument = Mapping[str, Any]
+Data = dict[str, Any]
+
+DEPARTMENT_GROUPS = {
+    "HR": "hr",
+    "Ekonomi": "ekonomi",
+    "IT": "it",
+    "Ledning": "ledning",
+    "Sälj": "salj",
+}
 
 
-def load_json_file(file_path):
-    try:                                   
-        with open(file_path, "r", encoding="utf-8") as file:
-            data = json.load(file)
-            return data
+def load_json_file(file_path: str) -> Data | None:
+    try:
+        with Path(file_path).open(encoding="utf-8") as file:
+            return json.load(file)
     except FileNotFoundError:
-        print(f"Filen '{file_path}' hittades inte.", file=sys.stderr)   
+        write_line(f"Filen '{file_path}' hittades inte.", sys.stderr)
         return None
     except json.JSONDecodeError:
-        print(f"Filen '{file_path}' är inte en giltig JSON-fil.", file=sys.stderr)   
+        write_line(f"Filen '{file_path}' är inte en giltig JSON-fil.", sys.stderr)
         return None
 
 
-def count_by(documents, field):
-    counts = {}
+def count_by(documents: list[RawDocument], field: str) -> dict[Any, int]:
+    counts: dict[Any, int] = {}
     for doc in documents:
         value = doc.get(field, "saknas")
         if value is None:
@@ -42,8 +56,10 @@ def count_by(documents, field):
     return counts
 
 
-def find_shared_with(documents, classifications, group):
-    result = []
+def find_shared_with(
+    documents: list[RawDocument], classifications: tuple[str, ...], group: str,
+) -> list[Any]:
+    result: list[Any] = []
     for doc in documents:
         classification = doc.get("classification")
         groups = doc.get("allowed_groups", [])
@@ -52,25 +68,31 @@ def find_shared_with(documents, classifications, group):
     return result
 
 
-def find_restricted_department_issues(documents, department_groups):
-    result = []
+def find_restricted_department_issues(
+    documents: list[RawDocument], department_groups: Mapping[Any, str],
+) -> list[tuple[Any, Any, Any]]:
+    result: list[tuple[Any, Any, Any]] = []
     for doc in documents:
         if doc.get("classification") != "Restricted":
             continue
 
         department = doc.get("department")
         department_group = department_groups.get(department)
-        for group in doc.get("allowed_groups", []):
-            if group != department_group and group != "ledning":
-                result.append((doc.get("id"), department, group))
+        result.extend(
+            (doc.get("id"), department, group)
+            for group in doc.get("allowed_groups", [])
+            if group not in (department_group, "ledning")
+        )
 
     return result
 
 
-def find_classification_issues(documents, allowed):
-    missing = []
-    unknown = []
-    
+def find_classification_issues(
+    documents: list[RawDocument], allowed: list[str],
+) -> tuple[list[Any], list[Any]]:
+    missing: list[Any] = []
+    unknown: list[Any] = []
+
     for doc in documents:
         value = doc.get("classification")
         if not value:
@@ -80,8 +102,8 @@ def find_classification_issues(documents, allowed):
     return missing, unknown
 
 
-def find_empty_groups(documents):
-    result = []
+def find_empty_groups(documents: list[RawDocument]) -> list[Any]:
+    result: list[Any] = []
     for doc in documents:
         groups = doc.get("allowed_groups", [])
         if not groups:
@@ -89,18 +111,22 @@ def find_empty_groups(documents):
     return result
 
 
-def find_unknown_groups(documents, known_groups):
-    result = []
+def find_unknown_groups(
+    documents: list[RawDocument], known_groups: list[str],
+) -> list[tuple[Any, Any]]:
+    result: list[tuple[Any, Any]] = []
     for doc in documents:
-        for group in doc.get("allowed_groups", []):
-            if group not in known_groups:
-                result.append((doc.get("id"), group))
+        result.extend(
+            (doc.get("id"), group)
+            for group in doc.get("allowed_groups", [])
+            if group not in known_groups
+        )
     return result
 
 
-def find_duplicate_ids(documents):
+def find_duplicate_ids(documents: list[RawDocument]) -> list[Any]:
     counts = count_by(documents, "id")
-    result = []
+    result: list[Any] = []
 
     for doc_id, count in counts.items():
         if count > 1:
@@ -108,19 +134,29 @@ def find_duplicate_ids(documents):
 
     return result
 
-def find_invalid_dates(documents):
-    result = []
-    for doc in documents:
-        value = doc.get("last_modified")
-        try:
-            date.fromisoformat(value)
-        except (TypeError, ValueError):
-            result.append((doc.get("id"), value))
-    return result
+
+def find_invalid_dates(documents: list[RawDocument]) -> list[tuple[Any, Any]]:
+    return [
+        (doc.get("id"), doc.get("last_modified"))
+        for doc in documents
+        if not _is_iso_date(doc.get("last_modified"))
+    ]
 
 
-def find_chunk_issues(documents, chunks, max_length=CHUNK_SIZE):
-    counts = {}
+def _is_iso_date(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def find_chunk_issues(
+    documents: list[Document], chunks: list[Chunk], max_length: int = CHUNK_SIZE,
+) -> tuple[list[str], list[tuple[str, int]], list[tuple[str, int, str]]]:
+    counts: dict[str, int] = {}
     for chunk in chunks:
         counts[chunk.chunk_id] = counts.get(chunk.chunk_id, 0) + 1
     duplicates = [chunk_id for chunk_id, count in counts.items() if count > 1]
@@ -131,7 +167,7 @@ def find_chunk_issues(documents, chunks, max_length=CHUNK_SIZE):
         if len(chunk.text) > max_length
     ]
 
-    missing_markers = []
+    missing_markers: list[tuple[str, int, str]] = []
     for position, doc in enumerate(documents):
         marker = f"NV-{position + 1:02d}"
         prefix = f"{doc.id}-p{position}-"
@@ -145,15 +181,17 @@ def find_chunk_issues(documents, chunks, max_length=CHUNK_SIZE):
     return duplicates, too_long, missing_markers
 
 
-def find_user(users, username):
+def find_user(users: list[dict[str, Any]], username: str) -> dict[str, Any] | None:
     for user in users:
         if user.get("username") == username:
             return user
     return None
 
 
-def visible_documents(documents, user_groups):
-    result = []
+def visible_documents(
+    documents: list[RawDocument], user_groups: list[str],
+) -> list[RawDocument]:
+    result: list[RawDocument] = []
     for doc in documents:
         doc_groups = doc.get("allowed_groups", [])
         if set(user_groups) & set(doc_groups):
@@ -161,17 +199,17 @@ def visible_documents(documents, user_groups):
     return result
 
 
-def search_titles(documents, query):
-    result = []
+def search_titles(documents: list[RawDocument], query: str) -> list[RawDocument]:
+    result: list[RawDocument] = []
     for doc in documents:
         title = doc.get("title", "")
         if query.casefold() in title.casefold():
             result.append(doc)
     return result
 
-def build_report(data):
-    documents = data["documents"]
-    lines = []
+
+def _count_lines(data: Data, documents: list[RawDocument]) -> list[str]:
+    lines: list[str] = []
     lines.append("# Rapport")
     lines.append("")
     lines.append(f"**{data['company']}**")
@@ -185,11 +223,15 @@ def build_report(data):
     lines.append("## Per avdelning")
     for name, count in count_by(documents, "department").items():
         lines.append(f"- {name}: {count}")
+    return lines
 
+
+def _sharing_lines(documents: list[RawDocument]) -> list[str]:
+    lines: list[str] = []
     lines.append("")
     lines.append("## Överdelning: Confidential/Restricted delade med alla-anstallda")
     shared = find_shared_with(
-        documents, ("Confidential", "Restricted"), "alla-anstallda"
+        documents, ("Confidential", "Restricted"), "alla-anstallda",
     )
     lines.extend(f"- {doc_id}" for doc_id in shared or ["Inga"])
 
@@ -198,15 +240,8 @@ def build_report(data):
     shared = find_shared_with(documents, ("Restricted",), "extern-revisor")
     lines.extend(f"- {doc_id}" for doc_id in shared or ["Inga"])
 
-    department_groups = {
-        "HR": "hr",
-        "Ekonomi": "ekonomi",
-        "IT": "it",
-        "Ledning": "ledning",
-        "Sälj": "salj",
-    }
     department_issues = find_restricted_department_issues(
-        documents, department_groups
+        documents, DEPARTMENT_GROUPS,
     )
     lines.append("")
     lines.append("## Överdelning: Restricted delade utanför avdelningen och ledning")
@@ -217,9 +252,13 @@ def build_report(data):
         )
     else:
         lines.append("- Inga")
+    return lines
 
+
+def _quality_lines(data: Data, documents: list[RawDocument]) -> list[str]:
+    lines: list[str] = []
     missing, unknown = find_classification_issues(
-        documents, data["classifications"]
+        documents, data["classifications"],
     )
     lines.append("")
     lines.append("## Klassning saknas")
@@ -254,37 +293,50 @@ def build_report(data):
         f"- {doc_id}: {value if value is not None else 'saknas'}"
         for doc_id, value in invalid_dates or [("Inga", None)]
     )
+    return lines
 
+
+def _chunk_lines(data: Data) -> list[str]:
+    lines: list[str] = []
     lines.append("")
     lines.append("## Chunkning")
     try:
         loaded = load_documents(data)
     except (ValueError, TypeError) as error:
         lines.append(f"- Dokumenten kunde inte chunkas: {error}")
+        return lines
+    chunks = chunk_all(loaded)
+    duplicates, too_long, missing_markers = find_chunk_issues(loaded, chunks)
+    lines.append(f"Antal chunkar: {len(chunks)}")
+    lines.append("")
+    lines.append("### Dubblerat chunk-id")
+    lines.extend(f"- {chunk_id}" for chunk_id in duplicates or ["Inga"])
+    lines.append("")
+    lines.append(f"### Chunk längre än {CHUNK_SIZE} tecken")
+    if too_long:
+        lines.extend(
+            f"- {chunk_id}: {length} tecken" for chunk_id, length in too_long
+        )
     else:
-        chunks = chunk_all(loaded)
-        duplicates, too_long, missing_markers = find_chunk_issues(loaded, chunks)
-        lines.append(f"Antal chunkar: {len(chunks)}")
-        lines.append("")
-        lines.append("### Dubblerat chunk-id")
-        lines.extend(f"- {chunk_id}" for chunk_id in duplicates or ["Inga"])
-        lines.append("")
-        lines.append(f"### Chunk längre än {CHUNK_SIZE} tecken")
-        if too_long:
-            lines.extend(
-                f"- {chunk_id}: {length} tecken" for chunk_id, length in too_long
-            )
-        else:
-            lines.append("- Inga")
-        lines.append("")
-        lines.append("### Markör saknas")
-        if missing_markers:
-            lines.extend(
-                f"- {doc_id} (position {position}): {marker}"
-                for doc_id, position, marker in missing_markers
-            )
-        else:
-            lines.append("- Inga")
+        lines.append("- Inga")
+    lines.append("")
+    lines.append("### Markör saknas")
+    if missing_markers:
+        lines.extend(
+            f"- {doc_id} (position {position}): {marker}"
+            for doc_id, position, marker in missing_markers
+        )
+    else:
+        lines.append("- Inga")
+    return lines
+
+
+def build_report(data: Data) -> list[str]:
+    documents: list[RawDocument] = data["documents"]
+    lines = _count_lines(data, documents)
+    lines.extend(_sharing_lines(documents))
+    lines.extend(_quality_lines(data, documents))
+    lines.extend(_chunk_lines(data))
 
     lines.append("")
     lines.append("## Synliga dokument per användare")
@@ -295,108 +347,127 @@ def build_report(data):
     return lines
 
 
-parser = argparse.ArgumentParser(description="Rapport och sökning i dokument.")
-parser.add_argument("file", help="sökväg till json-fil")
-subparsers = parser.add_subparsers(dest="command")
-search_parser = subparsers.add_parser("search", help="sök i chunkar som en användare")
-search_parser.add_argument("--user", required=True, help="användarnamn")
-search_parser.add_argument("--query", required=True, help="sökord")
-subparsers.add_parser("embed", help="bädda in alla chunkar, med cache i .cache/")
-semantic_parser = subparsers.add_parser(
-    "semantic", help="vektorsökning bland chunkar som användaren får se"
-)
-semantic_parser.add_argument("--user", required=True, help="användarnamn")
-semantic_parser.add_argument("--query", required=True, help="fråga")
-semantic_parser.add_argument("--top-k", type=int, default=5, help="antal träffar (standard 5)")
-args = parser.parse_args()
-if args.command == "semantic" and args.top_k < 1:
-    parser.error("--top-k måste vara minst 1")
-
-data = load_json_file(args.file)
-if data is None:
+def _fail(message: str) -> NoReturn:
+    write_line(message, sys.stderr)
     sys.exit(1)
 
-if args.command == "search":
-    user = find_user(data["users"], args.user)
+
+def _user_or_exit(data: Data, username: str) -> dict[str, Any]:
+    user = find_user(data["users"], username)
     if user is None:
-        print(f"Okänd användare: {args.user}", file=sys.stderr)
-        sys.exit(1)
+        _fail(f"Okänd användare: {username}")
+    return user
 
-    try:
-        chunks = chunk_all(load_documents(data))
-    except (ValueError, TypeError) as error:
-        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
-        sys.exit(1)
 
-    results = search_for_user(chunks, user.get("groups", []), args.query)
-    for chunk in results:
-        print(chunk.chunk_id)
-    print(f"{len(results)} träffar")
-elif args.command == "embed":
+def _api_key_or_exit() -> str:
     load_dotenv()
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
-        print("OPENAI_API_KEY saknas i miljön eller .env", file=sys.stderr)
-        sys.exit(1)
+        _fail("OPENAI_API_KEY saknas i miljön eller .env")
+    return api_key
 
+
+def _chunks_or_exit(data: Data) -> list[Chunk]:
     try:
-        chunks = chunk_all(load_documents(data))
+        return chunk_all(load_documents(data))
     except (ValueError, TypeError) as error:
-        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
-        sys.exit(1)
+        _fail(f"Dokumenten kunde inte chunkas: {error}")
 
+
+def _search(data: Data, username: str, query: str) -> None:
+    user = _user_or_exit(data, username)
+    chunks = _chunks_or_exit(data)
+    results = search_for_user(chunks, user.get("groups", []), query)
+    for chunk in results:
+        write_line(f"{chunk.chunk_id}")
+    write_line(f"{len(results)} träffar")
+
+
+def _embed(data: Data) -> None:
+    api_key = _api_key_or_exit()
+    chunks = _chunks_or_exit(data)
     try:
         vectors, stats = embed_with_cache([chunk.text for chunk in chunks], api_key)
     except EmbeddingError as error:
-        print(f"Embedding misslyckades: {error}", file=sys.stderr)
-        sys.exit(1)
+        _fail(f"Embedding misslyckades: {error}")
 
     dimensions = sorted({len(vector) for vector in vectors})
-    print(f"Modell: {EMBEDDING_MODEL}")
-    print(f"Chunkar: {len(chunks)}")
-    print(f"Träffar i cache: {stats['hits']}")
-    print(f"Nya embeddings: {stats['misses']}")
-    print(f"Tokens: {stats['tokens']}")
-    print(f"Dimensioner: {', '.join(str(d) for d in dimensions)}")
-    print(f"Cache: {CACHE_PATH}")
-elif args.command == "semantic":
-    # Användaren kontrolleras före nyckel och API-anrop, som i search.
-    user = find_user(data["users"], args.user)
-    if user is None:
-        print(f"Okänd användare: {args.user}", file=sys.stderr)
-        sys.exit(1)
+    write_line(f"Modell: {EMBEDDING_MODEL}")
+    write_line(f"Chunkar: {len(chunks)}")
+    write_line(f"Träffar i cache: {stats['hits']}")
+    write_line(f"Nya embeddings: {stats['misses']}")
+    write_line(f"Tokens: {stats['tokens']}")
+    write_line(f"Dimensioner: {', '.join(str(d) for d in dimensions)}")
+    write_line(f"Cache: {CACHE_PATH}")
 
-    load_dotenv()
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        print("OPENAI_API_KEY saknas i miljön eller .env", file=sys.stderr)
-        sys.exit(1)
 
-    try:
-        chunks = chunk_all(load_documents(data))
-    except (ValueError, TypeError) as error:
-        print(f"Dokumenten kunde inte chunkas: {error}", file=sys.stderr)
-        sys.exit(1)
-
+def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
+    user = _user_or_exit(data, username)
+    api_key = _api_key_or_exit()
+    chunks = _chunks_or_exit(data)
     try:
         index = build_index(chunks, api_key)
-        query_vector = embed_query(args.query, api_key)
+        query_vector = embed_query(query, api_key)
     except EmbeddingError as error:
-        print(f"Embedding misslyckades: {error}", file=sys.stderr)
-        sys.exit(1)
+        _fail(f"Embedding misslyckades: {error}")
 
     results = semantic_search(
-        chunks, index, user.get("groups", []), query_vector, top_k=args.top_k
+        chunks, index, user.get("groups", []), query_vector, top_k=top_k,
     )
     for score, chunk in results:
         excerpt = " ".join(chunk.text.split())[:80]
-        print(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")
-    print(f"{len(results)} träffar")
-else:
-    lines = build_report(data)
-    text = "\n".join(lines)
-    print(text)
+        write_line(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")
+    write_line(f"{len(results)} träffar")
+
+
+def _report(data: Data) -> None:
+    text = "\n".join(build_report(data))
+    write_line(text)
 
     Path("reports").mkdir(exist_ok=True)
-    with open("reports/report.md", "w", encoding="utf-8") as file:
-        file.write(text)
+    Path("reports/report.md").write_text(text, encoding="utf-8")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Rapport och sökning i dokument.")
+    parser.add_argument("file", help="sökväg till json-fil")
+    subparsers = parser.add_subparsers(dest="command")
+    search_parser = subparsers.add_parser(
+        "search", help="sök i chunkar som en användare",
+    )
+    search_parser.add_argument("--user", required=True, help="användarnamn")
+    search_parser.add_argument("--query", required=True, help="sökord")
+    subparsers.add_parser("embed", help="bädda in alla chunkar, med cache i .cache/")
+    semantic_parser = subparsers.add_parser(
+        "semantic", help="vektorsökning bland chunkar som användaren får se",
+    )
+    semantic_parser.add_argument("--user", required=True, help="användarnamn")
+    semantic_parser.add_argument("--query", required=True, help="fråga")
+    semantic_parser.add_argument(
+        "--top-k", type=int, default=5, help="antal träffar (standard 5)",
+    )
+    return parser
+
+
+def main() -> None:
+    parser = _parser()
+    args = parser.parse_args()
+    if args.command == "semantic" and args.top_k < 1:
+        parser.error("--top-k måste vara minst 1")
+
+    data = load_json_file(args.file)
+    if data is None:
+        sys.exit(1)
+
+    if args.command == "search":
+        _search(data, args.user, args.query)
+    elif args.command == "embed":
+        _embed(data)
+    elif args.command == "semantic":
+        _semantic(data, args.user, args.query, args.top_k)
+    else:
+        _report(data)
+
+
+if __name__ == "__main__":
+    main()

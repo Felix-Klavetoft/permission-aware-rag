@@ -19,3 +19,18 @@ permission-aware-rag = "permission_aware_rag:main"
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.importlinter]
+root_packages = ["permission_aware_rag", "tests"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The installed package does not build on the modules at the repository root"
+type = "forbidden"
+source_modules = ["permission_aware_rag"]
+forbidden_modules = ["main", "check_leaks", "retrieval", "chunking", "embeddings", "models"]

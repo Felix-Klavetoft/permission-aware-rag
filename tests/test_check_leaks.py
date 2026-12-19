@@ -1,0 +1,234 @@
+import json
+from collections.abc import Callable
+from typing import Any
+lazy from pathlib import Path
+
+import pytest
+
+import check_leaks
+import models
+import retrieval
+from check_leaks import verified_errors
+from tests.conftest import load_data
+lazy from models import Chunk, Document
+lazy from tests.conftest import FakeOpenAI, ScriptRunner
+
+HIDDEN_FROM_AUDITOR = ", ".join(f"NV-{n:02d}" for n in range(1, 31) if n not in {7, 10})
+
+
+def test_every_user_sees_exactly_what_the_groups_allow(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+) -> None:
+    result = run_script("check_leaks.py")
+
+    assert result.code == 0
+    assert result.out.splitlines() == [
+        "OK  anna.berg (16 markörer, 48 chunkar via 30 frågor)",
+        "OK  erik.sand (16 markörer, 48 chunkar via 30 frågor)",
+        "OK  johan.ny (17 markörer, 51 chunkar via 30 frågor)",
+        "OK  per.vall (22 markörer, 66 chunkar via 30 frågor)",
+        "OK  lina.ost (17 markörer, 51 chunkar via 30 frågor)",
+        "OK  ny.anstalld (13 markörer, 39 chunkar via 30 frågor)",
+        "OK  revisor.extern (2 markörer, 6 chunkar via 30 frågor)",
+    ]
+    assert len(openai.requests) == 4
+
+
+@pytest.mark.usefixtures("openai")
+def test_a_filter_that_leaks_is_caught(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def everything(chunks: list[Chunk], _user_groups: list[str]) -> list[Chunk]:
+        return list(chunks)
+
+    monkeypatch.setattr(retrieval, "visible_chunks", everything)
+
+    result = run_script("check_leaks.py")
+
+    assert result.code == 1
+    lines = result.out.splitlines()
+    assert "FEL revisor.extern" in lines
+    assert f"  facit: ser för mycket: {HIDDEN_FROM_AUDITOR}" in lines
+    assert (
+        "  semantiskt läckage: 84 chunkar, "
+        "t.ex. DOC-001-p0-c0, DOC-001-p0-c1, DOC-001-p0-c2"
+    ) in lines
+    assert "  facit: får inte se:    NV-12" in lines
+
+
+@pytest.mark.usefixtures("no_dotenv")
+@pytest.mark.parametrize("empty_key", [False, True])
+def test_missing_key_is_reported(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    empty_key: bool,
+) -> None:
+    if empty_key:
+        monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    result = run_script("check_leaks.py")
+
+    assert (result.code, result.out) == (
+        1,
+        "FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras\n",
+    )
+
+
+def test_verified_errors_for_exact_rule() -> None:
+    found = {"NV-07", "NV-01"}
+
+    assert verified_errors("revisor.extern", found) == [
+        "facit: ser för mycket: NV-01",
+        "facit: ser för lite:   NV-10",
+    ]
+
+
+def test_verified_errors_for_includes_and_excludes() -> None:
+    assert verified_errors("lina.ost", {"NV-12"}) == [
+        "facit: saknar:         NV-29",
+        "facit: får inte se:    NV-12",
+    ]
+    assert verified_errors("lina.ost", {"NV-29"}) == []
+
+
+def test_users_without_a_verified_rule_have_no_errors() -> None:
+    assert verified_errors("anna.berg", set()) == []
+
+
+@pytest.mark.usefixtures("openai")
+def test_a_verified_user_missing_from_the_data_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    data = load_data()
+    data["users"] = [
+        user for user in data["users"] if user["username"] != "revisor.extern"
+    ]
+    data_file = tmp_path / "documents.json"
+    data_file.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(check_leaks, "DATA_FILE", data_file)
+
+    with pytest.raises(SystemExit) as exit_info:
+        check_leaks.main()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "FEL facit nämner okända användare: revisor.extern"
+    )
+
+
+ANNA = ["alla-anstallda", "hr"]
+Inject = Callable[[pytest.MonkeyPatch], None]
+Hits = list[tuple[float, "Chunk"]]
+
+
+def _keyword_leak(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = retrieval.search_for_user
+
+    def search(chunks: list[Chunk], groups: list[str], query: str) -> list[Chunk]:
+        hits = real(chunks, groups, query)
+        if groups == ANNA:
+            hits += [chunk for chunk in chunks if chunk.doc_id == "DOC-016"]
+        return hits
+
+    monkeypatch.setattr(retrieval, "search_for_user", search)
+
+
+def _keyword_miss(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = retrieval.search_for_user
+
+    def search(chunks: list[Chunk], groups: list[str], query: str) -> list[Chunk]:
+        hits = real(chunks, groups, query)
+        if groups == ANNA:
+            hits = [chunk for chunk in hits if "NV-01" not in chunk.text]
+        return hits
+
+    monkeypatch.setattr(retrieval, "search_for_user", search)
+
+
+def _semantic_change(
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[list[Chunk], Hits], Hits],
+) -> None:
+    real = retrieval.semantic_search
+
+    def search(
+        chunks: list[Chunk],
+        index: dict[str, list[float]],
+        groups: list[str],
+        query_vector: list[float],
+        top_k: int = 5,
+    ) -> Hits:
+        hits = real(chunks, index, groups, query_vector, top_k)
+        return change(chunks, hits) if groups == ANNA else hits
+
+    monkeypatch.setattr(retrieval, "semantic_search", search)
+
+
+def _semantic_leak(monkeypatch: pytest.MonkeyPatch) -> None:
+    def add_hidden(chunks: list[Chunk], hits: Hits) -> Hits:
+        return hits + [(0.0, chunk) for chunk in chunks if chunk.doc_id == "DOC-016"]
+
+    _semantic_change(monkeypatch, add_hidden)
+
+
+def _semantic_miss(monkeypatch: pytest.MonkeyPatch) -> None:
+    def drop_first(_chunks: list[Chunk], hits: Hits) -> Hits:
+        return [(score, chunk) for score, chunk in hits if chunk.doc_id != "DOC-001"]
+
+    _semantic_change(monkeypatch, drop_first)
+
+
+def _permission_drift(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = models.load_documents
+
+    def load(data: dict[str, Any]) -> list[Document]:
+        documents = real(data)
+        documents[18].allowed_groups.append("alla-anstallda")
+        return documents
+
+    monkeypatch.setattr(models, "load_documents", load)
+
+
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    ("inject", "failure"),
+    [
+        (_keyword_leak, ["FEL anna.berg", "  ser för mycket: NV-16"]),
+        (_keyword_miss, ["FEL anna.berg", "  ser för lite:   NV-01"]),
+        (
+            _semantic_leak,
+            [
+                "FEL anna.berg",
+                (
+                    "  semantiskt läckage: 3 chunkar, "
+                    "t.ex. DOC-016-p15-c0, DOC-016-p15-c1, DOC-016-p15-c2"
+                ),
+            ],
+        ),
+        (_semantic_miss, ["FEL anna.berg", "  semantiskt saknas:  DOC-001-p0"]),
+        (_permission_drift, ["FEL ny.anstalld", "  facit: ser för mycket: NV-19"]),
+    ],
+    ids=["leaked", "missing", "semantic-leaked", "semantic-missing", "verified"],
+)
+def test_each_failure_alone_fails_the_check(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    inject: Inject,
+    failure: list[str],
+) -> None:
+    inject(monkeypatch)
+
+    result = run_script("check_leaks.py")
+
+    assert result.code == 1
+    lines = result.out.splitlines()
+    start = lines.index(failure[0])
+    assert lines[start : start + len(failure)] == failure
+    others = lines[:start] + lines[start + len(failure) :]
+    assert len(others) == 6
+    assert all(line.startswith("OK  ") for line in others)

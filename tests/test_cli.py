@@ -1,0 +1,724 @@
+import json
+from typing import Any
+lazy from pathlib import Path
+
+import httpx
+import pytest
+
+from embeddings import cache_key
+from tests.conftest import (
+    API_KEY,
+    DATA_FILE,
+    DOTENV_KEY,
+    ROOT,
+    DotenvKey,
+    FakeOpenAI,
+    ScriptRunner,
+    key_fragments_in,
+)
+
+API_COMMANDS = [
+    ["main.py", str(DATA_FILE), "embed"],
+    ["main.py", str(DATA_FILE), "semantic", "--user", "per.vall", "--query", "a"],
+    ["check_leaks.py"],
+]
+REJECTED_KEY = "status 401, kod invalid_api_key"
+
+CLEAN_REPORT = """# Rapport
+
+**Bolaget**
+Antal dokument: 1
+
+## Per klassning
+- Internal: 1
+
+## Per avdelning
+- IT: 1
+
+## Överdelning: Confidential/Restricted delade med alla-anstallda
+- Inga
+
+## Överdelning: Restricted delade med extern-revisor
+- Inga
+
+## Överdelning: Restricted delade utanför avdelningen och ledning
+- Inga
+
+## Klassning saknas
+- Inga
+
+## Okänd klassning
+- Inga
+
+## Tom behörighetslista
+- Inga
+
+## Okänd grupp
+- Inga
+
+## Dubblerat ID
+- Inga
+
+## Datum saknas eller är ogiltigt
+- Inga: saknas
+
+## Chunkning
+Antal chunkar: 1
+
+### Dubblerat chunk-id
+- Inga
+
+### Chunk längre än 600 tecken
+- Inga
+
+### Markör saknas
+- Inga
+
+## Synliga dokument per användare
+- per.vall: 1
+- gäst: 0"""
+
+
+def clean_data() -> dict[str, Any]:
+    return {
+        "company": "Bolaget",
+        "groups": ["it"],
+        "classifications": ["Internal"],
+        "users": [
+            {"username": "per.vall", "groups": ["it"]},
+            {"username": "gäst"},
+        ],
+        "documents": [
+            {
+                "id": "DOC-001",
+                "title": "Serverlista",
+                "department": "IT",
+                "classification": "Internal",
+                "owner": "per.vall",
+                "allowed_groups": ["it"],
+                "last_modified": "2026-01-02",
+                "size_kb": 1,
+                "text": "NV-01 servrar",
+            },
+        ],
+    }
+
+
+def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
+    path = tmp_path / "documents.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def test_report_matches_the_committed_report(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+
+    result = run_script("main.py", str(DATA_FILE))
+
+    assert result.code == 0
+    assert result.out == committed + "\n"
+    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+
+
+def test_report_on_clean_data_says_none_everywhere(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result = run_script("main.py", write_data(tmp_path, clean_data()))
+
+    assert result.out == CLEAN_REPORT + "\n"
+
+
+def test_report_flags_each_kind_of_issue(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = clean_data()
+    doc = data["documents"][0]
+    data["documents"] = [
+        doc
+        | {"classification": "Restricted", "allowed_groups": ["it", "ledning", "hr"]},
+        doc
+        | {"classification": None, "allowed_groups": [], "last_modified": "2026-13-01"},
+        doc | {"classification": "Hemlig", "allowed_groups": ["okänd"]},
+        {
+            key: value
+            for key, value in doc.items()
+            if key not in {"id", "last_modified"}
+        },
+        doc
+        | {
+            "id": "DOC-005",
+            "classification": "Restricted",
+            "allowed_groups": ["alla-anstallda", "extern-revisor"],
+        },
+    ]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+    sections = result.out.split("\n\n")
+
+    assert (
+        "## Per klassning\n- Restricted: 2\n- saknas: 1\n- Hemlig: 1\n- Internal: 1"
+        in sections
+    )
+    assert (
+        "## Överdelning: Confidential/Restricted delade med alla-anstallda\n- DOC-005"
+        in sections
+    )
+    assert "## Överdelning: Restricted delade med extern-revisor\n- DOC-005" in sections
+    assert (
+        "## Överdelning: Restricted delade utanför avdelningen och ledning\n"
+        "- DOC-001 (IT): hr\n- DOC-005 (IT): alla-anstallda\n"
+        "- DOC-005 (IT): extern-revisor"
+    ) in sections
+    assert "## Klassning saknas\n- DOC-001" in sections
+    assert "## Okänd klassning\n- DOC-001\n- DOC-001\n- DOC-005" in sections
+    assert "## Tom behörighetslista\n- DOC-001" in sections
+    assert (
+        "## Okänd grupp\n- DOC-001: ledning\n- DOC-001: hr\n- DOC-001: okänd\n"
+        "- DOC-005: alla-anstallda\n- DOC-005: extern-revisor"
+    ) in sections
+    assert "## Dubblerat ID\n- DOC-001" in sections
+    assert (
+        "## Datum saknas eller är ogiltigt\n- DOC-001: 2026-13-01\n- None: saknas"
+        in sections
+    )
+    assert (
+        "## Chunkning\n"
+        "- Dokumenten kunde inte chunkas: documents[3]: fältet 'id' saknas" in sections
+    )
+
+
+def test_report_counts_chunk_issues(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = clean_data()
+    data["documents"][0]["text"] = "x" * 700
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert "### Markör saknas\n- DOC-001 (position 0): NV-01" in result.out
+    assert "Antal chunkar: 2" in result.out
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "hittades inte."),
+        ("{inte json", "är inte en giltig JSON-fil."),
+    ],
+)
+def test_unreadable_file_exits_with_one(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    content: str | None,
+    message: str,
+) -> None:
+    path = tmp_path / "documents.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+
+    result = run_script("main.py", str(path))
+
+    assert result.code == 1
+    assert result.err == f"Filen '{path}' {message}\n"
+    assert result.out == ""
+
+
+def test_file_argument_is_opened_as_a_path(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+
+    with pytest.raises(OSError, match=r": '\.'$"):
+        run_script("main.py", "")
+    assert not (tmp_path / "reports").exists()
+
+    for suffix in ("/", "/."):
+        normalized = run_script("main.py", f"{DATA_FILE}{suffix}")
+
+        assert normalized.code == 0
+        report = tmp_path / "reports" / "report.md"
+        assert report.read_text(encoding="utf-8") == committed
+        report.unlink()
+
+
+def test_report_is_written_when_stdout_is_closed(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+
+    with monkeypatch.context() as closed:
+        closed.setattr("sys.stdout", None)
+        result = run_script("main.py", str(DATA_FILE))
+
+    assert result.code == 0
+    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+
+
+def test_errors_go_to_stdout_when_stderr_is_closed(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openai.responses.append(httpx.Response(429, json={}))
+
+    with monkeypatch.context() as closed:
+        closed.setattr("sys.stderr", None)
+        retried = run_script("main.py", str(DATA_FILE), "embed")
+        unknown = run_script(
+            "main.py", str(DATA_FILE), "search", "--user", "okänd", "--query", "a",
+        )
+
+    assert retried.code == 0
+    assert retried.out.splitlines()[:2] == [
+        "försök 1/3 misslyckades: status 429, kod None",
+        "Modell: text-embedding-3-small",
+    ]
+    assert len(openai.requests) == 4
+    assert (tmp_path / "cache" / "embeddings.json").exists()
+    assert (unknown.code, unknown.out) == (1, "Okänd användare: okänd\n")
+
+
+@pytest.mark.parametrize(
+    ("command", "dotenv_path"),
+    [
+        (["main.py", str(DATA_FILE), "embed"], None),
+        (["check_leaks.py"], ROOT / ".env"),
+    ],
+)
+def test_the_key_can_come_from_dotenv(
+    dotenv_key: DotenvKey,
+    run_script: ScriptRunner,
+    command: list[str],
+    dotenv_path: Path | None,
+) -> None:
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert dotenv_key.paths == [dotenv_path]
+    requests = dotenv_key.openai.requests
+    assert {request["headers"]["Authorization"] for request in requests} == {
+        f"Bearer {DOTENV_KEY}",
+    }
+
+
+def test_search_lists_visible_chunks(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py",
+        str(DATA_FILE),
+        "search",
+        "--user",
+        "revisor.extern",
+        "--query",
+        "nv-",
+    )
+
+    assert result.code == 0
+    assert result.out == "DOC-007-p6-c0\nDOC-010-p9-c0\n2 träffar\n"
+
+
+def test_search_for_unknown_user_exits_with_one(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py", str(DATA_FILE), "search", "--user", "okänd", "--query", "a",
+    )
+
+    assert (result.code, result.out, result.err) == (1, "", "Okänd användare: okänd\n")
+
+
+def test_search_on_invalid_documents_exits_with_one(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+) -> None:
+    data = clean_data()
+    data["documents"][0]["size_kb"] = "1"
+
+    result = run_script(
+        "main.py",
+        write_data(tmp_path, data),
+        "search",
+        "--user",
+        "per.vall",
+        "--query",
+        "a",
+    )
+
+    assert result.code == 1
+    assert result.err == (
+        "Dokumenten kunde inte chunkas: documents[0] (DOC-001): "
+        "fältet 'size_kb' måste vara ett heltal\n"
+    )
+
+
+@pytest.mark.usefixtures("no_dotenv")
+@pytest.mark.parametrize("empty_key", [False, True])
+@pytest.mark.parametrize(
+    "command", [["embed"], ["semantic", "--user", "per.vall", "--query", "a"]],
+)
+def test_api_commands_need_a_key(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+    *,
+    empty_key: bool,
+) -> None:
+    if empty_key:
+        monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    result = run_script("main.py", str(DATA_FILE), *command)
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        "OPENAI_API_KEY saknas i miljön eller .env\n",
+    )
+
+
+@pytest.mark.usefixtures("no_dotenv")
+def test_semantic_checks_the_user_before_the_key(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py", str(DATA_FILE), "semantic", "--user", "okänd", "--query", "a",
+    )
+
+    assert (result.code, result.err) == (1, "Okänd användare: okänd\n")
+
+
+def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py",
+        str(DATA_FILE),
+        "semantic",
+        "--user",
+        "per.vall",
+        "--query",
+        "a",
+        "--top-k",
+        "0",
+    )
+
+    assert result.code == 2
+    assert result.err.endswith("error: --top-k måste vara minst 1\n")
+
+
+@pytest.mark.usefixtures("openai")
+def test_semantic_accepts_top_k_one(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py",
+        str(DATA_FILE),
+        "semantic",
+        "--user",
+        "per.vall",
+        "--query",
+        "a",
+        "--top-k",
+        "1",
+    )
+
+    assert (result.code, result.err) == (0, "")
+    assert result.out.endswith("\n1 träffar\n")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["search", "--query", "a"],
+        ["search", "--user", "per.vall"],
+        ["semantic", "--query", "a"],
+        ["semantic", "--user", "per.vall"],
+        ["search", "--user", "per.vall", "--query", "a", "--bogus"],
+        ["semantic", "--user", "per.vall", "--query", "a", "--bogus"],
+        ["--bogus"],
+    ],
+)
+def test_missing_or_unknown_arguments_exit_with_two(
+    run_script: ScriptRunner,
+    arguments: list[str],
+) -> None:
+    result = run_script("main.py", str(DATA_FILE), *arguments)
+
+    assert (result.code, result.out) == (2, "")
+    assert "error: " in result.err
+
+
+def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -> None:
+    first = run_script("main.py", str(DATA_FILE), "embed")
+    second = run_script("main.py", str(DATA_FILE), "embed")
+
+    assert first.out.splitlines()[:6] == [
+        "Modell: text-embedding-3-small",
+        "Chunkar: 90",
+        "Träffar i cache: 0",
+        "Nya embeddings: 90",
+        "Tokens: 9",
+        "Dimensioner: 8",
+    ]
+    assert second.out.splitlines()[2:5] == [
+        "Träffar i cache: 90",
+        "Nya embeddings: 0",
+        "Tokens: 0",
+    ]
+    assert first.out.splitlines()[6].startswith("Cache: ")
+    assert len(openai.requests) == 3
+    for run in (first, second):
+        assert key_fragments_in(run.out + run.err) == []
+
+
+def test_semantic_ranks_only_what_the_user_may_see(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+) -> None:
+    result = run_script(
+        "main.py",
+        str(DATA_FILE),
+        "semantic",
+        "--user",
+        "revisor.extern",
+        "--query",
+        "lön",
+        "--top-k",
+        "10",
+    )
+
+    lines = result.out.splitlines()
+    assert result.code == 0
+    assert lines[-1] == "6 träffar"
+    assert {line.split()[1].split("-p")[0] for line in lines[:-1]} == {
+        "DOC-007",
+        "DOC-010",
+    }
+    scores = [float(line.split()[0]) for line in lines[:-1]]
+    assert scores == sorted(scores, reverse=True)
+    assert openai.requests[-1]["json"]["input"] == ["lön"]
+
+
+@pytest.mark.parametrize(
+    ("command", "out", "err"),
+    [
+        (API_COMMANDS[0], "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (API_COMMANDS[1], "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (API_COMMANDS[2], f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
+    ],
+)
+def test_api_failure_exits_with_one_without_the_key_or_the_body(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+    out: str,
+    err: str,
+) -> None:
+    body = {
+        "error": {
+            "code": "invalid_api_key",
+            "message": f"Incorrect API key provided: {API_KEY}",
+        },
+    }
+    openai.responses.append(httpx.Response(401, json=body))
+
+    result = run_script(*command)
+
+    assert (result.code, result.out, result.err) == (1, out, err)
+    assert len(openai.requests) == 1
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_every_request_carries_the_key_from_the_environment(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+) -> None:
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert openai.requests
+    assert {request["headers"]["Authorization"] for request in openai.requests} == {
+        f"Bearer {API_KEY}",
+    }
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_the_environment_wins_over_dotenv(
+    dotenv_key: DotenvKey,
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
+
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert len(dotenv_key.paths) == 1
+    requests = dotenv_key.openai.requests
+    assert {request["headers"]["Authorization"] for request in requests} == {
+        f"Bearer {API_KEY}",
+    }
+
+
+def test_semantic_query_is_never_cached(
+    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path,
+) -> None:
+    run_script(
+        "main.py",
+        str(DATA_FILE),
+        "semantic",
+        "--user",
+        "per.vall",
+        "--query",
+        "hemlig fråga",
+    )
+
+    cache = json.loads(
+        (tmp_path / "cache" / "embeddings.json").read_text(encoding="utf-8"),
+    )
+    assert len(cache) == 90
+    assert cache_key("hemlig fråga") not in cache
+    assert openai.requests[-1]["json"]["input"] == ["hemlig fråga"]
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_the_key_goes_only_to_openai_and_never_to_the_output(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+) -> None:
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert {request["url"] for request in openai.requests} == {
+        "https://api.openai.com/v1/embeddings",
+    }
+    assert key_fragments_in(result.out + result.err) == []
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_retries_go_to_openai_with_the_same_key_and_stay_out_of_the_output(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+) -> None:
+    openai.responses.extend(
+        [httpx.Response(500, json={}), httpx.ConnectError("refused")],
+    )
+
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert len(openai.requests) > 2
+    assert {
+        (request["url"], request["headers"]["Authorization"])
+        for request in openai.requests
+    } == {("https://api.openai.com/v1/embeddings", f"Bearer {API_KEY}")}
+    assert "försök 2/3 misslyckades: ConnectError" in result.out + result.err
+    assert key_fragments_in(result.out + result.err) == []
+
+
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_the_key_is_sent_exactly_as_read(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
+
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert {request["headers"]["Authorization"] for request in openai.requests} == {
+        f"Bearer  {API_KEY} ",
+    }
+
+
+@pytest.mark.usefixtures("no_dotenv")
+@pytest.mark.parametrize(
+    "command", [["embed"], ["semantic", "--user", "per.vall", "--query", "a"]],
+)
+def test_a_missing_key_is_reported_before_invalid_documents(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    command: list[str],
+) -> None:
+    data = clean_data()
+    del data["documents"][0]["id"]
+
+    result = run_script("main.py", write_data(tmp_path, data), *command)
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        "OPENAI_API_KEY saknas i miljön eller .env\n",
+    )
+
+
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    "command",
+    [["search", "--query", "a"], ["semantic", "--query", "a"]],
+)
+def test_a_user_without_groups_sees_nothing(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    command: list[str],
+) -> None:
+    result = run_script(
+        "main.py", write_data(tmp_path, clean_data()), *command, "--user", "gäst",
+    )
+
+    assert (result.code, result.out, result.err) == (0, "0 träffar\n", "")
+
+
+@pytest.mark.usefixtures("openai")
+def test_semantic_shows_five_hits_by_default(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py", str(DATA_FILE), "semantic", "--user", "per.vall", "--query", "a",
+    )
+
+    lines = result.out.splitlines()
+    assert result.code == 0
+    assert len(lines) == 6
+    assert lines[-1] == "5 träffar"
+
+
+@pytest.mark.usefixtures("openai")
+def test_semantic_prints_score_id_and_a_short_excerpt(run_script: ScriptRunner) -> None:
+    result = run_script(
+        "main.py",
+        str(DATA_FILE),
+        "semantic",
+        "--user",
+        "revisor.extern",
+        "--query",
+        "lön",
+        "--top-k",
+        "3",
+    )
+
+    assert result.out == (
+        "0.960  DOC-007-p6-c0  MARKÖR NV-07 Kvartalsrapporten avser perioden "
+        "1 juli\u201330 september 2026 och har s\n"
+        "0.845  DOC-010-p9-c2  chefen och ekonomichefen senast tre bankdagar "
+        "före utbetalning. Den genomsnittli\n"
+        "0.798  DOC-010-p9-c1  t med separat behörighet. Därutöver finns en "
+        "checkkredit på 15 miljoner kronor k\n"
+        "3 träffar\n"
+    )
