@@ -177,3 +177,15 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Beteendeändring:** skripten i roten (`main.py`, `check_leaks.py` och `embeddings.py`) importerar `permission_aware_rag.console` och kräver därför att projektet är installerat i miljön. Förut räckte httpx, pydantic och python-dotenv. Med `uv sync` och `uv run`, som installerar projektet, beter sig skripten som förut. Med `uv sync --no-install-project` ger de `ModuleNotFoundError: No module named 'permission_aware_rag'` och exit 1.
 
 **Kontroll:** `test_only_console_writes_to_stdout_and_stderr` i `tests/test_console.py` läser alla `.py`-filer i roten, i `src/` och i `tests/` och faller för varje `print` och varje `write` eller `writelines` på `sys.stdout`, `sys.stderr`, `sys.__stdout__` och `sys.__stderr__` utanför `console.py`. Testet föll på `src/permission_aware_rag/__init__.py:6`, `:7` och `tests/conftest.py:163` innan de skrevs om.
+
+## 2026-12-19: `error.code` skrivs bara ut när den ser ut som en kod
+
+**Beslut:** `_error_code` i `embeddings.py` returnerar `error.code` bara när värdet är en sträng med 1–64 tecken av `a–z`, `0–9` och `_`, som `invalid_api_key`. Ett annat värde blir `dold`, och felmeddelandet blir till exempel `status 401, kod dold`. En kod som saknas är fortfarande `None`.
+
+**Varför:** OpenAI kan svara med nyckeln i `error.code`. Före ändringen skrevs värdet ut rakt av, både i `EmbeddingError` och i raderna `försök n/3 misslyckades` på stderr. Koden är data från en extern tjänst och tolkas därför vid gränsen. OpenAIs felkoder är korta identifierare med små bokstäver, och en nyckel har stora bokstäver och bindestreck, så formen räcker för att skilja dem åt.
+
+**Alternativ:** Ersätta nyckeln i meddelandet. Valdes bort, eftersom ett fragment av nyckeln, som de sista fyra tecknen i OpenAIs maskerade text, inte fångas av en jämförelse med hela nyckeln. En lista med kända koder valdes också bort, eftersom en ny kod från OpenAI då skulle döljas.
+
+**Beteendeändring:** en `error.code` som inte har formen ovan skrivs ut som `dold` i stället för sitt värde. Det gäller också en tom sträng, ett tal, en lista och ett objekt. En 429 med en sådan kod försöks om som en rate limit, som förut när koden var okänd.
+
+**Kontroll:** `test_a_key_in_the_error_code_stays_out_of_the_output` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` med nyckeln i `error.code` för status 401, 429 och 500 och letar efter nyckelfragment i stdout, stderr och loggposter. `test_a_code_that_is_not_an_identifier_is_hidden` i `tests/test_embeddings.py` låser formen.

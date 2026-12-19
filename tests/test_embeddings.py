@@ -133,6 +133,38 @@ def test_the_error_message_stays_out_when_the_code_is_missing(
     assert key_fragments_in(str(caught.value)) == []
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        API_KEY,
+        f"Incorrect API key provided: {API_KEY}",
+        {"key": API_KEY},
+        [API_KEY],
+        "x" * 65,
+        "Invalid_Api_Key",
+    ],
+)
+def test_a_code_that_is_not_an_identifier_is_hidden(
+    openai: FakeOpenAI,
+    code: object,
+) -> None:
+    openai.responses.append(httpx.Response(401, json={"error": {"code": code}}))
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_texts(["a"], API_KEY)
+
+    assert str(caught.value) == "status 401, kod dold"
+
+
+def test_an_identifier_of_64_characters_is_shown(openai: FakeOpenAI) -> None:
+    openai.responses.append(error_response(401, "x" * 64))
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_texts(["a"], API_KEY)
+
+    assert str(caught.value) == f"status 401, kod {'x' * 64}"
+
+
 def test_error_code_is_none_when_the_body_has_none(openai: FakeOpenAI) -> None:
     openai.responses.append(httpx.Response(403, content=b"forbidden"))
 

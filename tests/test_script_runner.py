@@ -31,3 +31,20 @@ def test_the_runner_reports_what_the_interpreter_reports(
     result = run_script(str(script))
 
     assert (result.code, result.out, result.err) == expected
+
+
+def test_the_runner_keeps_log_records(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import logging\nlogging.getLogger('x').debug('trace')\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(str(script))
+
+    assert (result.code, result.out, result.err) == (0, "", "")
+    assert "trace" in result.log
+    assert "trace" in result.shown

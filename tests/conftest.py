@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import logging
 import runpy
 import sys
 from collections.abc import Callable
@@ -156,6 +157,11 @@ class Run:
     code: int
     out: str
     err: str
+    log: str
+
+    @property
+    def shown(self) -> str:
+        return self.out + self.err + self.log
 
 
 ScriptRunner = Callable[..., Run]
@@ -174,16 +180,20 @@ def exit_status(code: object) -> int:
 def run_script(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> ScriptRunner:
+    caplog.set_level(logging.DEBUG)
+
     def run(script: str, *arguments: str) -> Run:
         monkeypatch.setattr("sys.argv", [script, *arguments])
+        caplog.clear()
         code = 0
         try:
             runpy.run_path(str(ROOT / script), run_name="__main__")
         except SystemExit as error:
             code = exit_status(error.code)
         captured = capsys.readouterr()
-        return Run(code, captured.out, captured.err)
+        return Run(code, captured.out, captured.err, caplog.text)
 
     return run
 

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,6 +18,8 @@ BATCH_SIZE = 32
 HTTP_BAD_REQUEST = 400
 HTTP_TOO_MANY_REQUESTS = 429
 HTTP_SERVER_ERROR = 500
+ERROR_CODE_SHAPE = re.compile(r"[a-z0-9_]{1,64}")
+HIDDEN_CODE = "dold"
 
 PERMANENT_429_CODES = {
     "insufficient_quota",
@@ -51,11 +54,16 @@ class EmbeddingError(Exception):
     pass
 
 
-def _error_code(response: httpx.Response) -> object:
+def _error_code(response: httpx.Response) -> str | None:
     try:
-        return response.json()["error"]["code"]
+        code = response.json()["error"]["code"]
     except (ValueError, KeyError, TypeError):
         return None
+    if code is None:
+        return None
+    if isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code):
+        return code
+    return HIDDEN_CODE
 
 
 def _retryable_failure(response: httpx.Response) -> str | None:

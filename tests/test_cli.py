@@ -321,6 +321,7 @@ def test_the_key_can_come_from_dotenv(
     assert {request["headers"]["Authorization"] for request in requests} == {
         f"Bearer {DOTENV_KEY}",
     }
+    assert key_fragments_in(result.shown, DOTENV_KEY) == []
 
 
 def test_search_lists_visible_chunks(run_script: ScriptRunner) -> None:
@@ -480,7 +481,7 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
     assert first.out.splitlines()[6].startswith("Cache: ")
     assert len(openai.requests) == 3
     for run in (first, second):
-        assert key_fragments_in(run.out + run.err) == []
+        assert key_fragments_in(run.shown) == []
 
 
 def test_semantic_ranks_only_what_the_user_may_see(
@@ -538,6 +539,29 @@ def test_api_failure_exits_with_one_without_the_key_or_the_body(
 
     assert (result.code, result.out, result.err) == (1, out, err)
     assert len(openai.requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+@pytest.mark.parametrize("command", API_COMMANDS)
+def test_a_key_in_the_error_code_stays_out_of_the_output(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+    status: int,
+) -> None:
+    body = {
+        "error": {
+            "code": API_KEY,
+            "message": f"Incorrect API key provided: {API_KEY}",
+        },
+    }
+    openai.responses.extend([httpx.Response(status, json=body)] * 3)
+
+    result = run_script(*command)
+
+    assert result.code == 1
+    assert f"status {status}, kod dold" in result.shown
+    assert key_fragments_in(result.shown) == []
 
 
 @pytest.mark.parametrize("command", API_COMMANDS)
@@ -607,7 +631,7 @@ def test_the_key_goes_only_to_openai_and_never_to_the_output(
     assert {request["url"] for request in openai.requests} == {
         "https://api.openai.com/v1/embeddings",
     }
-    assert key_fragments_in(result.out + result.err) == []
+    assert key_fragments_in(result.shown) == []
 
 
 @pytest.mark.parametrize("command", API_COMMANDS)
@@ -629,7 +653,7 @@ def test_retries_go_to_openai_with_the_same_key_and_stay_out_of_the_output(
         for request in openai.requests
     } == {("https://api.openai.com/v1/embeddings", f"Bearer {API_KEY}")}
     assert "försök 2/3 misslyckades: ConnectError" in result.out + result.err
-    assert key_fragments_in(result.out + result.err) == []
+    assert key_fragments_in(result.shown) == []
 
 
 @pytest.mark.parametrize("command", API_COMMANDS)
@@ -640,10 +664,12 @@ def test_the_key_is_sent_exactly_as_read(
     command: list[str],
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
+    openai.responses.append(httpx.Response(500, json={}))
 
     result = run_script(*command)
 
     assert result.code == 0
+    assert len(openai.requests) > 1
     assert {request["headers"]["Authorization"] for request in openai.requests} == {
         f"Bearer  {API_KEY} ",
     }
