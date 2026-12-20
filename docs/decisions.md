@@ -186,6 +186,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `test_only_console_writes_to_stdout_and_stderr` i `tests/test_console.py` läser alla `.py`-filer i roten, i `src/` och i `tests/` och faller för varje `print` och varje `write` eller `writelines` på `sys.stdout`, `sys.stderr`, `sys.__stdout__` och `sys.__stderr__` utanför `console.py`. Testet föll på `src/permission_aware_rag/__init__.py:6`, `:7` och `tests/conftest.py:163` innan de skrevs om.
 
+**Senare:** testet letar fortfarande efter varje `print`. Ruff-regeln T201 fäller en vanlig `print`, men hoppar över `print(..., file=X)` när X inte går att lösa upp till `sys.stdout`, `sys.stderr` eller `None`, till exempel `file=sys.__stderr__` eller en variabel.
+
 **Flytt:** `embeddings.py` är sedan 2026-12-19 ingen rotmodul utan ligger i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
 ## 2026-12-19: `error.code` skrivs bara ut när den ser ut som en kod
@@ -211,6 +213,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Cachens plats:** `embeddings.py` räknade ut cachens sökväg från sin egen fil. Efter flytten hade cachen hamnat under `src/permission_aware_rag/.cache/`. I stället äger skripten i roten platsen: `main.py` och `check_leaks.py` skickar `<repo>/.cache/embeddings.json` till `embed_with_cache` och `build_index`, på samma sätt som `check_leaks.py` redan läser `.env` intill sig själv. Cachen ligger kvar där den låg.
 
 **Kontroll:** `test_the_cache_lives_in_the_repository_whatever_the_working_directory` i `tests/test_cli.py` kör `embed`, `semantic` och `check_leaks.py` från en annan arbetskatalog och kräver att cachen läses och skrivs i `<repo>/.cache/embeddings.json`. `scripts/equivalence.sh <bas> [<head>]` kör 23 CLI-anrop mot två commits, med och utan en stubbad OpenAI, och jämför utdata, exit-koder, rapporten, anropen och filerna som cachen lämnar efter sig.
+
+**Senare:** sedan 2026-12-20 förbjuder kontraktet paketet att importera varje rotmodul, alltså `check_leaks`, `main`, `scripts` och `tests`. `test_the_package_may_not_import_any_root_module` i `tests/test_contracts.py` faller när en ny modul eller ett nytt paket i roten saknas i listan.
 
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
 
