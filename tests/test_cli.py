@@ -1,4 +1,5 @@
 import json
+import os
 from typing import Any
 lazy from pathlib import Path
 
@@ -112,8 +113,6 @@ def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
     path = tmp_path / "documents.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return str(path)
-
-
 
 
 @pytest.mark.parametrize("suffix", ["", "/", "/."])
@@ -265,6 +264,42 @@ def test_a_path_that_is_not_a_file_exits_with_one(
         f"Filen '{argument}' kunde inte läsas.\n",
     )
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["documents.json/x", "x" * 300])
+def test_a_path_the_system_cannot_open_exits_with_one_and_a_short_error(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "documents.json").write_text("{}", encoding="utf-8")
+
+    result = run_script("main.py", name)
+
+    assert (result.code, result.out) == (1, "")
+    assert result.err.startswith(f"Filen '{name}' ")
+    assert result.err.count("\n") == 1
+
+
+def test_a_file_the_system_refuses_to_read_exits_with_one(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "documents.json"
+    path.write_text("{}", encoding="utf-8")
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip("this user reads a file with mode 000, as root and Windows do")
+
+    result = run_script("main.py", str(path))
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        f"Filen '{path}' kunde inte läsas.\n",
+    )
 
 
 def test_report_is_written_when_stdout_is_closed(
@@ -634,4 +669,3 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     assert result.code == 0
     assert set(cache_paths) == {CACHE_FILE}
     assert list(tmp_path.iterdir()) == []
-

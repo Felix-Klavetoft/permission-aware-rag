@@ -24,13 +24,16 @@ def post(
     *,
     headers: Mapping[str, str],
     json: EmbeddingRequest,
-    **_options: object,
+    timeout: float,
 ) -> httpx.Response:
     texts = json["input"]
     expected = "Bearer " + os.environ["OPENAI_API_KEY"]
     key_unchanged = headers["Authorization"] == expected
     with Path(os.environ["REQUESTS_FILE"]).open("a", encoding="utf-8") as log:
-        log.write(f"{url} key-unchanged={key_unchanged} batch={len(texts)}\n")
+        log.write(
+            f"{url} key-unchanged={key_unchanged} batch={len(texts)}"
+            f" timeout={timeout}\n",
+        )
     data = [
         {"index": index, "embedding": fake_vector(text)}
         for index, text in enumerate(texts)
@@ -40,11 +43,11 @@ def post(
 
 
 def main() -> None:
-    script = sys.argv[1]
+    script = Path(sys.argv[1]).absolute()
     sys.argv = sys.argv[1:]
-    sys.path.insert(0, str(Path(script).parent))
+    sys.path.insert(0, str(script.parent))
     with patch("httpx.post", post), patch("time.sleep"):
-        runpy.run_path(script, run_name="__main__")
+        runpy.run_path(str(script), run_name="__main__")
 
 
 if __name__ == "__main__":

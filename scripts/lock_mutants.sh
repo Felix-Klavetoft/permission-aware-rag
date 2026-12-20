@@ -57,14 +57,20 @@ mutants=(
     "unchunkable-report-exits-three|$M|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")
     if \"kunde inte chunkas\" in text:
         sys.exit(3)"
-    "embed-skips-the-chunk-check|$M|    chunks = _chunks_or_exit(data)
+    "embed-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
     try:
-        vectors|    chunks = chunk_all(load_documents(data))
+        vectors|    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError):
+        sys.exit(0)
     try:
         vectors"
-    "semantic-skips-the-chunk-check|$M|    chunks = _chunks_or_exit(data)
+    "semantic-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
     try:
-        index|    chunks = chunk_all(load_documents(data))
+        index|    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError):
+        sys.exit(0)
     try:
         index"
     "unknown-user-exits-zero|$M|        _fail(f\"Okänd användare: {username}\")|        write_line(f\"Okänd användare: {username}\", sys.stderr)
@@ -122,7 +128,8 @@ apply_mutant() {
 run_tests() {
     local tree="$1"
     (cd "$tree" && env -u OPENAI_API_KEY PYTHONPATH="$tree/src:$tree" \
-        PYTHONDONTWRITEBYTECODE=1 "$python" -m pytest -x -q -p no:cacheprovider > "$tree/.pytest.log" 2>&1)
+        PYTHONDONTWRITEBYTECODE=1 "$python" -m pytest -x -q -p no:cacheprovider \
+        --junitxml="$tree/.junit.xml" > "$tree/.pytest.log" 2>&1)
 }
 
 judge() {
@@ -141,8 +148,11 @@ judge() {
     fi
     if run_tests "$tree"; then
         printf 'SURVIVED\n' > "$work/$side/result-$index"
-    else
+    elif grep -qE '<failure message="(assert |AssertionError|Failed: )' "$tree/.junit.xml" 2> /dev/null \
+        && ! grep -q '<error ' "$tree/.junit.xml"; then
         printf 'killed\n' > "$work/$side/result-$index"
+    else
+        printf 'other-failure\n' > "$work/$side/result-$index"
     fi
     rm -rf "$tree"
 }

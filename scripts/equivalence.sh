@@ -11,8 +11,13 @@ repo="$(git rev-parse --show-toplevel)"
 python="$repo/.venv/bin/python"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+base_ref="$1"
+head_ref="${2:-HEAD}"
 
 (cd "$repo" && uv sync --locked --quiet)
+python_home="$("$python" -c 'import sys; print(sys.base_prefix)')"
+stub="$work/openai_stub.py"
+git -C "$repo" show "$head_ref:scripts/openai_stub.py" > "$stub"
 
 no_key_cases=(
     "main.py data/documents.json"
@@ -34,11 +39,11 @@ no_key_cases=(
     "check_leaks.py"
 )
 key_cases=(
-    "main.py data/documents.json embed"
-    "main.py data/documents.json embed"
-    "main.py data/documents.json semantic --user per.vall --query budget"
-    "main.py data/documents.json semantic --user per.vall --query budget --top-k 3"
-    "check_leaks.py"
+    "calls main.py data/documents.json embed"
+    "cached main.py data/documents.json embed"
+    "calls main.py data/documents.json semantic --user per.vall --query budget"
+    "calls main.py data/documents.json semantic --user per.vall --query budget --top-k 3"
+    "calls check_leaks.py"
 )
 
 record() {
@@ -49,13 +54,17 @@ record() {
     local code=0
     (cd "$cwd" && "$@") > "$out/stdout" 2> "$out/stderr" || code=$?
     printf '%s\n' "$code" > "$out/exit"
-    sed -i "s|$app|<APP>|g; s|$work/$side|<SIDE>|g; s|$work/out/$side|<OUT>|g; s|$work|<WORK>|g; s|, line [0-9]*,|, line N,|g" "$out/argv" "$out/stdout" "$out/stderr"
+    sed -i "s|$app|<APP>|g; s|$work/$side|<SIDE>|g; s|$work/out/$side|<OUT>|g; s|$work|<WORK>|g; s|$python_home|<PYTHON>|g; s|$repo|<REPO>|g; s|, line [0-9]*,|, line N,|g" "$out/argv" "$out/stdout" "$out/stderr"
+}
+
+manifest() {
+    (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
 }
 
 for side in base head; do
-    ref="${1}"
+    ref="$base_ref"
     if [ "$side" = head ]; then
-        ref="${2:-HEAD}"
+        ref="$head_ref"
     fi
     app="$work/$side/app"
     elsewhere="$work/$side/elsewhere"
@@ -64,6 +73,7 @@ for side in base head; do
     git -C "$repo" archive "$ref" | tar -xf - -C "$app"
     git -C "$repo" rev-parse "$ref" > "$work/$side.sha"
     printf '{' > "$app/data/broken.json"
+    manifest "$work/$side" > "$work/$side.before"
     n=0
     for case in "${no_key_cases[@]}"; do
         n=$((n + 1))
@@ -77,6 +87,8 @@ for side in base head; do
     for case in "${key_cases[@]}"; do
         n=$((n + 1))
         read -r -a argv <<< "$case"
+        expect="${argv[0]}"
+        argv=("${argv[@]:1}")
         call="$out/$(printf 'key-%02d' "$n")"
         mkdir -p "$call"
         for i in "${!argv[@]}"; do
@@ -86,11 +98,16 @@ for side in base head; do
         done
         record "$call" "$app" "$elsewhere" \
             env OPENAI_API_KEY=sk-equivalence-check REQUESTS_FILE="$call/requests" \
-            PYTHONPATH="$app/src" PYTHONDONTWRITEBYTECODE=1 "$python" "$repo/scripts/openai_stub.py" "${argv[@]}"
+            PYTHONPATH="$app/src" PYTHONDONTWRITEBYTECODE=1 "$python" "$stub" "${argv[@]}"
+        if [ "$expect" = calls ] && [ ! -s "$call/requests" ]; then
+            printf 'NO REQUESTS %s at %s: the stub took no call, so the comparison proves nothing\n' "${call##*/}" "$ref" >&2
+            tail -n 3 "$call/stderr" >&2
+            exit 1
+        fi
     done
     cp "$app/reports/report.md" "$out/report.md"
-    (cd "$work/$side" && find app/.cache elsewhere -type f 2>/dev/null | sort) > "$out/state-files"
-    sha256sum < "$app/.cache/embeddings.json" > "$out/cache.sha256"
+    manifest "$work/$side" > "$work/$side.after"
+    diff "$work/$side.before" "$work/$side.after" | grep '^[<>]' > "$out/writes" || true
 done
 
 calls="$(find "$work/out/base" -name exit | wc -l | tr -d ' ')"
