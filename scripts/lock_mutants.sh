@@ -26,6 +26,11 @@ mutants=(
     "key-in-give-up|$E|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
     "key-as-error-code|$E|    return HIDDEN_CODE|    return str(code)"
     "error-code-unchecked|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|isinstance(code, str)"
+    "falsy-error-code-is-none|$E|    if code is None:
+        return None|    if not code:
+        return None"
+    "empty-error-code-shown|$E|[a-z0-9_]{1,64}|[a-z0-9_]{0,64}"
+    "number-error-code-shown|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|ERROR_CODE_SHAPE.fullmatch(code := str(code))"
     "key-in-log|$E|    body = {\"model\": model|    __import__(\"logging\").getLogger(__name__).warning(api_key)
     body = {\"model\": model"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"

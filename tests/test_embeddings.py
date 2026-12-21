@@ -84,6 +84,13 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
                 [API_KEY],
                 "x" * 65,
                 "Invalid_Api_Key",
+                "",
+                0,
+                7,
+                False,
+                True,
+                {},
+                [],
             ]
         ],
     ],
@@ -108,6 +115,7 @@ def test_a_permanent_failure_fails_at_once_without_the_key_or_the_body(
     [
         error_response(429, "rate_limit_exceeded"),
         httpx.Response(429, json={"error": {"code": [API_KEY]}}),
+        httpx.Response(429, json={"error": {"code": {"key": API_KEY}}}),
         error_response(500, None),
         httpx.Response(503, content=b""),
         httpx.ConnectError("refused"),
