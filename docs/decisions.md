@@ -55,6 +55,8 @@
 
 **Alternativ:** Hoppa över posten (döljer fel), eller använda `"saknas"` som id (flera dokument skulle få samma id). Båda valdes bort. Rapporten i `main.py` arbetar fortfarande på rådata och räknar saknade ID som `"saknas"` enligt beslutet ovan.
 
+**Flytt:** rapporten ligger sedan 2026-12-21 i `src/permission_aware_rag/report.py`, se "Rapporten ligger i paketet" nedan.
+
 ## 2026-12-02: Chunk-id
 
 **Beslut:** `chunk_id` byggs som `{doc.id}-p{position}-c{index}`, t.ex. `DOC-012-p11-c0`. `position` är dokumentets plats i filen (från 0) och `index` är chunkens plats i dokumentet (från 0).
@@ -78,6 +80,8 @@
 **Behörighet före sökning:** Filtrering på behörighet sker före sökningen, via `search_for_user` i `retrieval.py`. `search_chunks` får aldrig anropas direkt med alla chunkar när en användare söker; `search_for_user` är det enda stället CLI:t anropar. Därmed är ordningen inbyggd i koden och inget som måste kommas ihåg.
 
 **Titelsökning ersätts:** Den gamla titelsökningen i `main.py` (`search_titles`) ersätts av chunk-sökning i CLI:t. Funktionen får ligga kvar oanvänd tills vidare.
+
+**Senare:** `search_titles` är borttagen. Ingen kod anropade den.
 
 **Flytt:** `retrieval.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
@@ -216,6 +220,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** sedan 2026-12-20 förbjuder kontraktet paketet att importera varje rotmodul, alltså `check_leaks`, `main`, `scripts` och `tests`. `test_the_package_may_not_import_any_root_module` i `tests/test_contracts.py` faller när en ny modul eller ett nytt paket i roten saknas i listan.
 
+**Senare:** `report` ligger sedan 2026-12-21 bredvid `retrieval` i det översta lagret, se "Rapporten ligger i paketet" nedan.
+
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
 
 **Beslut:** `load_json_file` i `main.py` fångar varje `OSError` från filen, inte bara `FileNotFoundError`, och skriver då `Filen '<sökväg>' kunde inte läsas.` på stderr med exit 1. En fil som inte är UTF-8 räknas som ogiltig JSON.
@@ -235,3 +241,13 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Alternativ:** ett verktyg för mutationstest, som mutmut. Valdes bort, eftersom det muterar allt och skulle ge fynd i sådant som låset inte gäller, som texter och standardvärden. Skriptet är bash, som `equivalence.sh`, eftersom ett Python-skript behöver `subprocess`, som S603 flaggar.
 
 **Kontroll:** `bash scripts/lock_mutants.sh HEAD` skriver en rad per mutant och ref och avslutar med `LOCK HOLDS` eller `LOCK WEAK`. En mutant som inte går att lägga på eller inte kompilerar räknas som överlevande. En röd testkörning räknas som dödad bara när ett test föll på en assert eller på `pytest.raises`, enligt pytests JUnit-rapport. Ett annat undantag, som en `TypeError` eller ett importfel, ger `other-failure` och räknas inte som dödad.
+
+## 2026-12-21: Rapporten ligger i paketet
+
+**Beslut:** `build_report` och dess hjälpfunktioner ligger i `src/permission_aware_rag/report.py`, i samma lager som `retrieval`. `main.py` skriver ut rapporten och sparar den i `reports/report.md`, som förut.
+
+**Varför:** rapportens regler är ren logik på dokumenten och hör inte till CLI:t. I paketet kontrollerar import-linter vad de importerar. `retrieval` och `report` står bredvid varandra i kontraktet, så ingen av dem får importera den andra.
+
+**Synliga dokument räknas från rådata:** `visible_documents` i `report.py` använder inte `visible_chunks` i `retrieval.py`. Rapporten ska kunna räkna synliga dokument även när dokumenten inte går att chunka.
+
+**Kontroll:** `scripts/equivalence.sh <bas> <head>` jämförde flytten med koden före den. Rapporttesterna i `tests/test_cli.py` kör rapporten genom `main.py` och är oförändrade.
