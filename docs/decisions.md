@@ -351,12 +351,16 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Nyckeln:** skickas i `Authorization: Bearer`. API overview kallar `x-api-key` en äldre reservväg.
 
-**Omförsök:** högst tre försök. Klienten avgör i den här ordningen om ett felsvar försöks om:
+**Omförsök:** högst tre försök. Status och svarshuvuden gäller så snart de har kommit, även om kroppen sedan inte kommer fram hel eller inte går att packa upp. Därför strömmar klienten svaret. `httpx.post` läser hela kroppen innan den lämnar ifrån sig statusen. Klienten avgör i den här ordningen om ett svar med status 4xx eller 5xx försöks om:
 1. Status 402, eller `error.details.error_code` `enforced_spend_limit_reached` eller `contract_spend_limit_reached`, betyder att krediten, betalningen eller utgiftstaket stoppar anropet. Det försöks aldrig om, inte ens med `x-should-retry: true`.
 2. `x-should-retry: false` försöks aldrig om, och `x-should-retry: true` försöks om oavsett status.
 3. Annars försöks 429 och alla 5xx om. Andra 4xx gör det inte. Anthropics SDK försöker också om 408 och 409, men det gör inte den här klienten.
 
-Ett felsvar som inte går att läsa som JSON, eller som saknar felkoden, bedöms bara efter status och `x-should-retry`. Ett transportfel försöks också om, liksom ett svar som httpx inte kan packa upp. Till transportfel räknas att servern är tyst i mer än 120 sekunder. Ett utgiftstak som du själv har satt i Claude Console ger status 400 och försöks därför inte om. En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd. Den ger `svaret hade fel form`.
+Ett sådant svar bedöms bara efter status och `x-should-retry` när kroppen inte kommer fram hel, inte går att packa upp, inte går att läsa som JSON eller saknar felkoden. Ett utgiftstak som du själv har satt i Claude Console ger status 400 och försöks därför inte om.
+
+Ett transportfel försöks också om. Dit räknas att servern är tyst i mer än 120 sekunder innan svarshuvudena har kommit. Dit räknas också ett svar med status 2xx vars kropp inte kommer fram hel eller inte går att packa upp, men det försöks inte om när det har `x-should-retry: false`.
+
+En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd. Den ger `svaret hade fel form`, även när kroppen ser ut som ett svar från modellen, och försöks aldrig om.
 
 **Väntan:** `retry-after` i sekunder, annars 1 och sedan 2 sekunder. Klienten väntar så länge headern säger, också när det är lång tid, eftersom ett tidigare försök kan misslyckas enligt Anthropic. Ett värde som inte är ett tal med högst nio siffror före och högst nio efter decimalpunkten, till exempel ett datum, ger den vanliga väntan.
 
