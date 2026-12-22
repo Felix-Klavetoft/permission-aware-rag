@@ -12,7 +12,8 @@ import dotenv
 import httpx
 import pytest
 
-from permission_aware_rag import embeddings, retrieval
+import check_leaks
+from permission_aware_rag import embeddings
 from permission_aware_rag.console import write_line
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +22,7 @@ KEY_PREFIX = "sk-proj-"
 API_KEY = KEY_PREFIX + "QQQQqqqqXXXXxxxxZZZZzzzzWWWWwwww" * 5
 DOTENV_KEY = KEY_PREFIX + "JJJJjjjjVVVVvvvvKKKKkkkkYYYYyyyy" * 5
 FRAGMENT = 3
+FAKE_DIMENSIONS = 8
 
 
 def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:
@@ -34,7 +36,7 @@ def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:
 
 def fake_vector(text: str) -> list[float]:
     digest = hashlib.sha256(text.encode()).digest()
-    return [float(byte) + 1.0 for byte in digest[:8]]
+    return [float(byte) + 1.0 for byte in digest[:FAKE_DIMENSIONS]]
 
 
 @dataclass
@@ -90,22 +92,33 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def openai(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeOpenAI:
+def cache_file(tmp_path: Path) -> Path:
+    return tmp_path / "cache" / "embeddings.json"
+
+
+@pytest.fixture
+def openai(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cache_file: Path,
+) -> FakeOpenAI:
     fake = FakeOpenAI()
     monkeypatch.setattr(httpx, "post", fake.post)
     monkeypatch.setattr("time.sleep", no_sleep)
-    real = embeddings.embed_with_cache
-    cache_file = tmp_path / "cache" / "embeddings.json"
+    real_load = embeddings.load_cache
+    real_save = embeddings.save_cache
 
-    def cached(
-        texts: list[str],
-        api_key: str,
-        _cache_path: Path,
-    ) -> tuple[list[list[float]], dict[str, int]]:
-        return real(texts, api_key, cache_path=cache_file)
+    def redirected(path: Path) -> Path:
+        return path if path.is_relative_to(tmp_path) else cache_file
 
-    monkeypatch.setattr(embeddings, "embed_with_cache", cached)
-    monkeypatch.setattr(retrieval, "embed_with_cache", cached)
+    def load(path: Path) -> dict[str, list[float]]:
+        return real_load(redirected(path))
+
+    def save(path: Path, cache: dict[str, list[float]]) -> None:
+        real_save(redirected(path), cache)
+
+    monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "save_cache", save)
+    monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
+    monkeypatch.setattr(check_leaks, "CACHE_PATH", cache_file)
     monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
     return fake
 
@@ -185,6 +198,15 @@ def run_script(
         return Run(code, captured.out, captured.err, caplog.text)
 
     return run
+
+
+@pytest.fixture
+def filled_cache(
+    openai: FakeOpenAI, run_script: ScriptRunner, cache_file: Path,
+) -> Path:
+    run_script("main.py", str(DATA_FILE), "embed")
+    openai.requests.clear()
+    return cache_file
 
 
 def load_data() -> dict[str, Any]:

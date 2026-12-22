@@ -8,15 +8,15 @@ import pytest
 import check_leaks
 from check_leaks import verified_errors
 from permission_aware_rag import models, retrieval
-from tests.conftest import load_data
+from tests.conftest import DATA_FILE, load_data
 lazy from permission_aware_rag.models import Chunk, Document
-lazy from tests.conftest import FakeOpenAI, ScriptRunner
+lazy from tests.conftest import ScriptRunner
 
 HIDDEN_FROM_AUDITOR = ", ".join(f"NV-{n:02d}" for n in range(1, 31) if n not in {7, 10})
 
 
+@pytest.mark.usefixtures("filled_cache")
 def test_every_user_sees_exactly_what_the_groups_allow(
-    openai: FakeOpenAI,
     run_script: ScriptRunner,
 ) -> None:
     result = run_script("check_leaks.py")
@@ -31,10 +31,9 @@ def test_every_user_sees_exactly_what_the_groups_allow(
         "OK  ny.anstalld (13 markörer, 39 chunkar via 30 frågor)",
         "OK  revisor.extern (2 markörer, 6 chunkar via 30 frågor)",
     ]
-    assert len(openai.requests) == 4
 
 
-@pytest.mark.usefixtures("openai")
+@pytest.mark.usefixtures("filled_cache")
 def test_a_filter_that_leaks_is_caught(
     run_script: ScriptRunner,
     monkeypatch: pytest.MonkeyPatch,
@@ -99,7 +98,7 @@ def test_verified_errors_follow_the_rule_of_each_user(
     assert verified_errors(username, found) == errors
 
 
-@pytest.mark.usefixtures("openai")
+@pytest.mark.usefixtures("filled_cache")
 def test_a_verified_user_missing_from_the_data_fails_the_check(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -150,6 +149,7 @@ def test_a_missing_marker_alone_fails_the_check(
         return documents
 
     monkeypatch.setattr(models, "load_documents", load)
+    run_script("main.py", str(DATA_FILE), "embed")
 
     result = run_script("check_leaks.py")
 
@@ -190,6 +190,7 @@ def test_a_marker_in_another_document_does_not_count(
         return documents
 
     monkeypatch.setattr(models, "load_documents", load)
+    run_script("main.py", str(DATA_FILE), "embed")
 
     result = run_script("check_leaks.py")
 
@@ -270,7 +271,7 @@ def _permission_drift(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(models, "load_documents", load)
 
 
-@pytest.mark.usefixtures("openai")
+@pytest.mark.usefixtures("filled_cache")
 @pytest.mark.parametrize(
     ("inject", "failure"),
     [

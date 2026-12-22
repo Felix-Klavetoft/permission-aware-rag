@@ -16,7 +16,6 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 (cd "$repo" && uv sync --locked --quiet)
 
 E=src/permission_aware_rag/embeddings.py
-R=src/permission_aware_rag/retrieval.py
 P=src/permission_aware_rag/__init__.py
 M=main.py
 C=check_leaks.py
@@ -37,8 +36,8 @@ mutants=(
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
-    "key-on-leak-check-stdout|$C|        index = build_index(chunks, api_key, CACHE_PATH)|        write_line(api_key)
-        index = build_index(chunks, api_key, CACHE_PATH)"
+    "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
+        cache = load_cache(CACHE_PATH)"
     "wrong-host|$E|\"https://api.openai.com/v1/embeddings\"|\"https://api.openai.com.example/v1/embeddings\""
     "wrong-host-on-retry|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if attempt == 1 else \"http://api.openai.com/v1/embeddings\", headers=headers,"
     "key-stripped-in-header|$E|f\"Bearer {api_key}\"|f\"Bearer {api_key.strip()}\""
@@ -52,7 +51,7 @@ mutants=(
     "key-stripped-for-leak-check-queries|$C|for doc in documents], api_key)|for doc in documents], api_key.strip())"
     "main-cache-in-working-directory|$M|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
-    "index-cache-in-working-directory|$R|[chunk.text for chunk in chunks], api_key, cache_path,|[chunk.text for chunk in chunks], api_key, Path(\".cache/embeddings.json\"),"
+    "semantic-cache-in-working-directory|$M|load_cache(CACHE_PATH)|load_cache(Path(\".cache/embeddings.json\"))"
     "temporary-cache-file-in-working-directory|$E|tmp_path = path.with_name(path.name + \".tmp\")|tmp_path = Path(path.name + \".tmp\")"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
@@ -94,11 +93,16 @@ mutants=(
         sys.exit(0)
 
     results"
+    "semantic-missing-vectors-exits-zero|$M|        _fail(str(error))|        write_line(str(error), sys.stderr)
+        sys.exit(0)"
     "leak-check-missing-key-exits-zero|$C|kan inte köras\")
         sys.exit(1)|kan inte köras\")
         sys.exit(0)"
     "leak-check-api-failure-exits-zero|$C|misslyckades: {error}\")
         sys.exit(1)|misslyckades: {error}\")
+        sys.exit(0)"
+    "leak-check-missing-vectors-exits-zero|$C|        write_line(f\"FEL {error}\")
+        sys.exit(1)|        write_line(f\"FEL {error}\")
         sys.exit(0)"
     "leak-check-findings-exit-zero|$C|    if any_error:
         sys.exit(1)|    if any_error:

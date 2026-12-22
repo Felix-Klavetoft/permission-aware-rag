@@ -14,10 +14,16 @@ from permission_aware_rag.embeddings import (
     EmbeddingError,
     embed_query,
     embed_with_cache,
+    load_cache,
 )
 from permission_aware_rag.models import load_documents
 from permission_aware_rag.report import Data, build_report
-from permission_aware_rag.retrieval import build_index, search_for_user, semantic_search
+from permission_aware_rag.retrieval import (
+    MissingVectorsError,
+    index_for_user,
+    search_for_user,
+    semantic_search,
+)
 lazy from permission_aware_rag.models import Chunk
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
@@ -102,18 +108,18 @@ def _embed(data: Data) -> None:
 
 
 def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
-    user = _user_or_exit(data, username)
+    groups = _user_or_exit(data, username).get("groups", [])
     api_key = _api_key_or_exit()
     chunks = _chunks_or_exit(data)
     try:
-        index = build_index(chunks, api_key, CACHE_PATH)
+        index = index_for_user(chunks, groups, load_cache(CACHE_PATH))
         query_vector = embed_query(query, api_key)
+    except MissingVectorsError as error:
+        _fail(str(error))
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
 
-    results = semantic_search(
-        chunks, index, user.get("groups", []), query_vector, top_k=top_k,
-    )
+    results = semantic_search(chunks, index, groups, query_vector, top_k=top_k)
     for score, chunk in results:
         excerpt = " ".join(chunk.text.split())[:80]
         write_line(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")

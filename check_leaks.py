@@ -8,9 +8,14 @@ from dotenv import load_dotenv
 
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
-from permission_aware_rag.embeddings import EmbeddingError, embed_texts
+from permission_aware_rag.embeddings import EmbeddingError, embed_texts, load_cache
 from permission_aware_rag.models import load_documents
-from permission_aware_rag.retrieval import build_index, search_for_user, semantic_search
+from permission_aware_rag.retrieval import (
+    MissingVectorsError,
+    index_for_user,
+    search_for_user,
+    semantic_search,
+)
 lazy from permission_aware_rag.embeddings import Vector
 lazy from permission_aware_rag.models import Chunk, Document
 lazy from permission_aware_rag.retrieval import Index
@@ -125,21 +130,27 @@ def verified_errors(username: str, found: set[str]) -> list[str]:
     return errors
 
 
-def _embed(
-    chunks: list[Chunk], documents: list[Document],
-) -> tuple[Index, list[Vector]]:
+def _indexes_and_query_vectors(
+    users: list[dict[str, Any]], chunks: list[Chunk], documents: list[Document],
+) -> tuple[list[Index], list[Vector]]:
     load_dotenv(Path(__file__).parent / ".env")
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         write_line("FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras")
         sys.exit(1)
     try:
-        index = build_index(chunks, api_key, CACHE_PATH)
+        cache = load_cache(CACHE_PATH)
+        indexes = [
+            index_for_user(chunks, user.get("groups", []), cache) for user in users
+        ]
         query_vectors, _tokens = embed_texts([doc.title for doc in documents], api_key)
+    except MissingVectorsError as error:
+        write_line(f"FEL {error}")
+        sys.exit(1)
     except EmbeddingError as error:
         write_line(f"FEL embedding misslyckades: {error}")
         sys.exit(1)
-    return index, query_vectors
+    return indexes, query_vectors
 
 
 def _check_user(
@@ -189,10 +200,12 @@ def main() -> None:
         data: dict[str, Any] = json.load(file)
     documents = load_documents(data)
     chunks = chunk_all(documents)
-    index, query_vectors = _embed(chunks, documents)
+    indexes, query_vectors = _indexes_and_query_vectors(
+        data["users"], chunks, documents,
+    )
 
     any_error = False
-    for user in data["users"]:
+    for user, index in zip(data["users"], indexes, strict=True):
         if _check_user(user, documents, chunks, index, query_vectors):
             any_error = True
 

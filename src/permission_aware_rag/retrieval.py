@@ -1,10 +1,14 @@
 import math
-lazy from pathlib import Path
 
-from permission_aware_rag.embeddings import Vector, embed_with_cache
+from permission_aware_rag.embeddings import Vector, cache_key
+lazy from permission_aware_rag.embeddings import Cache
 lazy from permission_aware_rag.models import Chunk
 
 Index = dict[str, Vector]
+
+
+class MissingVectorsError(Exception):
+    pass
 
 
 def visible_chunks(chunks: list[Chunk], user_groups: list[str]) -> list[Chunk]:
@@ -34,14 +38,22 @@ def cosine_similarity(a: Vector, b: Vector) -> float:
     return dot / (norm_a * norm_b)
 
 
-def build_index(chunks: list[Chunk], api_key: str, cache_path: Path) -> Index:
-    vectors, _stats = embed_with_cache(
-        [chunk.text for chunk in chunks], api_key, cache_path,
-    )
-    index = dict(zip((chunk.chunk_id for chunk in chunks), vectors, strict=True))
-    if len(index) != len(chunks):
-        msg = f"{len(chunks) - len(index)} dubblerade chunk_id"
-        raise ValueError(msg)
+def index_for_user(
+    chunks: list[Chunk], user_groups: list[str], cache: Cache,
+) -> Index:
+    visible = visible_chunks(chunks, user_groups)
+    index = {
+        chunk.chunk_id: cache[key]
+        for chunk in visible
+        if (key := cache_key(chunk.text)) in cache
+    }
+    missing = len(visible) - len(index)
+    if missing:
+        msg = (
+            f"{missing} av {len(visible)} synliga chunkar saknar en giltig vektor "
+            "i cachen. Kör embed först."
+        )
+        raise MissingVectorsError(msg)
     return index
 
 

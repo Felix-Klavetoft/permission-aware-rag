@@ -1,22 +1,22 @@
 import math
 from dataclasses import dataclass
-lazy from pathlib import Path
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from permission_aware_rag.embeddings import cache_key
 from permission_aware_rag.models import Chunk
 from permission_aware_rag.retrieval import (
-    build_index,
     cosine_similarity,
+    index_for_user,
     rank_chunks,
     search_chunks,
     search_for_user,
     semantic_search,
     visible_chunks,
 )
-from tests.conftest import API_KEY, FakeOpenAI, fake_vector
+from tests.conftest import fake_vector
 
 
 def chunk(chunk_id: str, groups: list[str], text: str = "") -> Chunk:
@@ -177,23 +177,12 @@ def test_semantic_search_default_top_k_is_five() -> None:
     assert len(semantic_search(chunks, index, ["it"], [1.0, 0.0])) == 5
 
 
-def test_build_index_maps_chunk_ids_to_vectors(
-    openai: FakeOpenAI, tmp_path: Path,
+@given(corpus=corpora())
+def test_index_for_user_has_a_vector_for_exactly_the_visible_chunks(
+    corpus: Corpus,
 ) -> None:
-    index = build_index([HR, IT], API_KEY, tmp_path / "cache.json")
+    cache = {cache_key(item.text): fake_vector(item.text) for item in corpus.chunks}
 
-    assert index == {
-        HR.chunk_id: fake_vector(HR.text),
-        IT.chunk_id: fake_vector(IT.text),
-    }
-    assert len(openai.requests) == 1
+    index = index_for_user(corpus.chunks, corpus.user_groups, cache)
 
-
-def test_build_index_rejects_duplicate_chunk_ids(
-    openai: FakeOpenAI, tmp_path: Path,
-) -> None:
-    twin = chunk(HR.chunk_id, ["it"], "annan text")
-
-    with pytest.raises(ValueError, match="1 dubblerade chunk_id"):
-        build_index([HR, twin], API_KEY, tmp_path / "cache.json")
-    assert len(openai.requests) == 1
+    assert index == {item.chunk_id: fake_vector(item.text) for item in corpus.visible}

@@ -1,17 +1,28 @@
 import hashlib
 import json
+import math
 import re
 import sys
 import time
+from contextlib import suppress
+from typing import Annotated, cast
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    FailFast,
+    StrictFloat,
+    TypeAdapter,
+    ValidationError,
+)
 
 from permission_aware_rag.console import write_line
 
 EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_DIMENSIONS = 1536
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
 BATCH_SIZE = 32
 HTTP_BAD_REQUEST = 400
@@ -34,9 +45,24 @@ Vector = list[float]
 Cache = dict[str, Vector]
 
 
+def _check_rankable(vector: Vector) -> Vector:
+    if (
+        len(vector) != EMBEDDING_DIMENSIONS
+        or not 0 < math.sumprod(vector, vector) < math.inf
+    ):
+        msg = "the vector cannot be ranked"
+        raise ValueError(msg)
+    return vector
+
+
+RankableVector = Annotated[
+    list[StrictFloat], FailFast(), AfterValidator(_check_rankable),
+]
+
+
 class EmbeddingItem(BaseModel):
     index: int
-    embedding: list[float]
+    embedding: RankableVector
 
 
 class EmbeddingUsage(BaseModel):
@@ -145,7 +171,18 @@ def cache_key(text: str, model: str = EMBEDDING_MODEL) -> str:
 def load_cache(path: Path) -> Cache:
     if not path.exists():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    rankable = TypeAdapter[Vector](RankableVector)
+    cache: Cache = {}
+    for key, entry in cast("dict[str, object]", stored).items():
+        with suppress(ValidationError):
+            cache[key] = rankable.validate_python(entry)
+    return cache
 
 
 def save_cache(path: Path, cache: Cache) -> None:

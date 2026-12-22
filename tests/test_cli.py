@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from typing import Any
 lazy from pathlib import Path
@@ -7,25 +8,44 @@ import httpx
 import pytest
 
 from permission_aware_rag import embeddings
+from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.embeddings import cache_key
+from permission_aware_rag.models import load_documents
 from tests.conftest import (
     API_KEY,
     DATA_FILE,
     DOTENV_KEY,
+    FAKE_DIMENSIONS,
     ROOT,
     DotenvKey,
     FakeOpenAI,
     ScriptRunner,
     key_fragments_in,
+    load_data,
     no_sleep,
 )
 
 MAIN = ["main.py", str(DATA_FILE)]
-API_COMMANDS = [
-    [*MAIN, "embed"],
-    [*MAIN, "semantic", "--user", "per.vall", "--query", "a"],
-    ["check_leaks.py"],
-]
+EMBED = [*MAIN, "embed"]
+SEMANTIC = [*MAIN, "semantic", "--user", "per.vall", "--query", "a"]
+CHECK_LEAKS = ["check_leaks.py"]
+API_COMMANDS = [EMBED, SEMANTIC, CHECK_LEAKS]
+SEEN_BY_PER_ONLY = "DOC-016-p15-c0"
+SEEN_BY_NOBODY = "DOC-019-p18-c0"
+CHUNKS_SEEN_BY_PER = 66
+CHUNKS_SEEN_BY_THE_FIRST_USER = 48
+ABSENT = object()
+ALL_BUT_ONE = [1.0] * (FAKE_DIMENSIONS - 1)
+UNUSABLE_VECTORS: dict[str, object] = {
+    "absent": ABSENT,
+    "too-short": ALL_BUT_ONE,
+    "too-long": [*ALL_BUT_ONE, 1.0, 1.0],
+    "not-a-list": 1.0,
+    "with-a-string": [*ALL_BUT_ONE, "1.0"],
+    "with-nan": [*ALL_BUT_ONE, math.nan],
+    "with-infinity": [*ALL_BUT_ONE, math.inf],
+    "all-zeros": [0.0] * FAKE_DIMENSIONS,
+}
 REJECTED_KEY = "status 401, kod dold"
 CACHE_FILE = ROOT / ".cache" / "embeddings.json"
 
@@ -104,6 +124,36 @@ def clean_data() -> dict[str, Any]:
             },
         ],
     }
+
+
+def missing_vectors(
+    command: list[str], missing: int, visible: int,
+) -> tuple[int, str, str]:
+    message = (
+        f"{missing} av {visible} synliga chunkar saknar en giltig vektor i cachen. "
+        "Kör embed först.\n"
+    )
+    return (1, f"FEL {message}", "") if command == CHECK_LEAKS else (1, "", message)
+
+
+def text_of(chunk_id: str) -> str:
+    chunks = chunk_all(load_documents(load_data()))
+    return next(chunk.text for chunk in chunks if chunk.chunk_id == chunk_id)
+
+
+def spoil_vector(cache_file: Path, chunk_id: str, vector: object) -> None:
+    cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    del cache[cache_key(text_of(chunk_id))]
+    if vector is not ABSENT:
+        cache[cache_key(text_of(chunk_id))] = vector
+    cache_file.write_text(json.dumps(cache), encoding="utf-8")
+
+
+@pytest.fixture
+def api_command(request: pytest.FixtureRequest) -> list[str]:
+    if request.param != EMBED:
+        request.getfixturevalue("filled_cache")
+    return request.param
 
 
 def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
@@ -338,12 +388,12 @@ def test_errors_go_to_stdout_when_stderr_is_closed(
 
 
 @pytest.mark.parametrize("in_environment", [False, True])
-@pytest.mark.parametrize("command", API_COMMANDS)
+@pytest.mark.parametrize("api_command", API_COMMANDS, indirect=True)
 def test_the_key_comes_from_the_environment_before_dotenv(
+    api_command: list[str],
     dotenv_key: DotenvKey,
     run_script: ScriptRunner,
     monkeypatch: pytest.MonkeyPatch,
-    command: list[str],
     *,
     in_environment: bool,
 ) -> None:
@@ -351,10 +401,10 @@ def test_the_key_comes_from_the_environment_before_dotenv(
     if in_environment:
         monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
 
-    result = run_script(*command)
+    result = run_script(*api_command)
 
     assert result.code == 0
-    expected_path = ROOT / ".env" if command == ["check_leaks.py"] else None
+    expected_path = ROOT / ".env" if api_command == CHECK_LEAKS else None
     assert dotenv_key.paths == [expected_path]
     requests = dotenv_key.openai.requests
     assert {request["headers"]["Authorization"] for request in requests} == {
@@ -439,14 +489,14 @@ def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner, top_k: str) 
     assert result.err.endswith("error: --top-k måste vara minst 1\n")
 
 
-@pytest.mark.usefixtures("openai")
+@pytest.mark.usefixtures("filled_cache")
 @pytest.mark.parametrize(("top_k", "hits"), [([], 5), (["--top-k", "1"], 1)])
 def test_semantic_shows_top_k_hits_and_five_by_default(
     run_script: ScriptRunner,
     top_k: list[str],
     hits: int,
 ) -> None:
-    result = run_script(*MAIN, "semantic", "--user", "per.vall", "--query", "a", *top_k)
+    result = run_script(*SEMANTIC, *top_k)
 
     lines = result.out.splitlines()
     assert (result.code, result.err) == (0, "")
@@ -499,7 +549,7 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
         assert key_fragments_in(run.shown) == []
 
 
-@pytest.mark.usefixtures("openai")
+@pytest.mark.usefixtures("filled_cache")
 def test_semantic_ranks_only_what_the_user_may_see(run_script: ScriptRunner) -> None:
     result = run_script(
         *MAIN, "semantic", "--user", "revisor.extern", "--query", "lön",
@@ -525,17 +575,18 @@ def test_semantic_ranks_only_what_the_user_may_see(run_script: ScriptRunner) -> 
 
 
 @pytest.mark.parametrize(
-    ("command", "out", "err"),
+    ("api_command", "out", "err"),
     [
-        (API_COMMANDS[0], "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
-        (API_COMMANDS[1], "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
-        (API_COMMANDS[2], f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
+        (EMBED, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (SEMANTIC, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (CHECK_LEAKS, f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
     ],
+    indirect=["api_command"],
 )
 def test_a_rejected_key_exits_with_one_without_the_key_or_the_body(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
-    command: list[str],
+    api_command: list[str],
     out: str,
     err: str,
 ) -> None:
@@ -547,7 +598,7 @@ def test_a_rejected_key_exits_with_one_without_the_key_or_the_body(
     }
     openai.responses.append(httpx.Response(401, json=body))
 
-    result = run_script(*command)
+    result = run_script(*api_command)
 
     assert (result.code, result.out, result.err) == (1, out, err)
     assert key_fragments_in(result.shown) == []
@@ -555,11 +606,11 @@ def test_a_rejected_key_exits_with_one_without_the_key_or_the_body(
 
 
 @pytest.mark.parametrize("status", [429, 500])
-@pytest.mark.parametrize("command", API_COMMANDS)
+@pytest.mark.parametrize("api_command", API_COMMANDS, indirect=True)
 def test_a_key_in_the_error_code_stays_out_of_every_retry(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
-    command: list[str],
+    api_command: list[str],
     status: int,
 ) -> None:
     body = {
@@ -570,26 +621,26 @@ def test_a_key_in_the_error_code_stays_out_of_every_retry(
     }
     openai.responses.extend([httpx.Response(status, json=body)] * 3)
 
-    result = run_script(*command)
+    result = run_script(*api_command)
 
     assert result.code == 1
     assert f"gav upp efter 3 försök: status {status}, kod dold" in result.shown
     assert key_fragments_in(result.shown) == []
 
 
-@pytest.mark.parametrize("command", API_COMMANDS)
+@pytest.mark.parametrize("api_command", API_COMMANDS, indirect=True)
 def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
     monkeypatch: pytest.MonkeyPatch,
-    command: list[str],
+    api_command: list[str],
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
     openai.responses.extend(
         [httpx.Response(500, json={}), httpx.ConnectError("refused")],
     )
 
-    result = run_script(*command)
+    result = run_script(*api_command)
 
     assert result.code == 0
     assert len(openai.requests) > 2
@@ -601,17 +652,131 @@ def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
     assert key_fragments_in(result.shown) == []
 
 
-def test_semantic_query_is_never_cached(
-    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path,
+@pytest.mark.parametrize(
+    ("command", "questions"),
+    [
+        (SEMANTIC, ["a"]),
+        (CHECK_LEAKS, [document["title"] for document in load_data()["documents"]]),
+    ],
+    ids=["semantic", "check-leaks"],
+)
+def test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was(
+    filled_cache: Path,
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+    questions: list[str],
 ) -> None:
-    run_script(*MAIN, "semantic", "--user", "per.vall", "--query", "hemlig fråga")
+    before = filled_cache.read_bytes()
 
-    cache = json.loads(
-        (tmp_path / "cache" / "embeddings.json").read_text(encoding="utf-8"),
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert [request["json"]["input"] for request in openai.requests] == [questions]
+    assert filled_cache.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("command", "visible"),
+    [(SEMANTIC, CHUNKS_SEEN_BY_PER), (CHECK_LEAKS, CHUNKS_SEEN_BY_THE_FIRST_USER)],
+    ids=["semantic", "check-leaks"],
+)
+def test_an_empty_cache_stops_a_search_before_any_request(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    cache_file: Path,
+    command: list[str],
+    visible: int,
+) -> None:
+    result = run_script(*command)
+
+    assert (result.code, result.out, result.err) == missing_vectors(
+        command, visible, visible,
     )
-    assert len(cache) == 90
-    assert cache_key("hemlig fråga") not in cache
-    assert openai.requests[-1]["json"]["input"] == ["hemlig fråga"]
+    assert openai.requests == []
+    assert not cache_file.parent.exists()
+
+
+@pytest.mark.parametrize("vector", UNUSABLE_VECTORS.values(), ids=UNUSABLE_VECTORS)
+@pytest.mark.parametrize(
+    "command", [SEMANTIC, CHECK_LEAKS], ids=["semantic", "check-leaks"],
+)
+def test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs(
+    filled_cache: Path,
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: list[str],
+    vector: object,
+) -> None:
+    spoil_vector(filled_cache, SEEN_BY_PER_ONLY, vector)
+
+    stopped = run_script(*command)
+
+    assert (stopped.code, stopped.out, stopped.err) == missing_vectors(
+        command, 1, CHUNKS_SEEN_BY_PER,
+    )
+    assert openai.requests == []
+
+    run_script(*EMBED)
+
+    assert [request["json"]["input"] for request in openai.requests] == [
+        [text_of(SEEN_BY_PER_ONLY)],
+    ]
+    assert run_script(*command).code == 0
+
+
+@pytest.mark.parametrize("vector", UNUSABLE_VECTORS.values(), ids=UNUSABLE_VECTORS)
+@pytest.mark.parametrize(
+    ("command", "hidden"),
+    [
+        (
+            [*MAIN, "semantic", "--user", "anna.berg", "--query", "a"],
+            SEEN_BY_PER_ONLY,
+        ),
+        (CHECK_LEAKS, SEEN_BY_NOBODY),
+    ],
+    ids=["semantic", "check-leaks"],
+)
+def test_an_unusable_vector_of_a_hidden_chunk_changes_nothing(
+    filled_cache: Path,
+    run_script: ScriptRunner,
+    command: list[str],
+    hidden: str,
+    vector: object,
+) -> None:
+    complete = run_script(*command)
+    spoil_vector(filled_cache, hidden, vector)
+
+    result = run_script(*command)
+
+    assert result.code == 0
+    assert result == complete
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"{inte json", b"\xff{}", b"[]"],
+    ids=["not-json", "not-utf-8", "a-json-list"],
+)
+def test_an_unreadable_cache_stops_semantic_until_embed_rebuilds_it(
+    filled_cache: Path,
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    content: bytes,
+) -> None:
+    filled_cache.write_bytes(content)
+
+    stopped = run_script(*SEMANTIC)
+
+    assert (stopped.code, stopped.out, stopped.err) == missing_vectors(
+        SEMANTIC, CHUNKS_SEEN_BY_PER, CHUNKS_SEEN_BY_PER,
+    )
+    assert openai.requests == []
+
+    rebuilt = run_script(*EMBED)
+
+    assert "Nya embeddings: 90" in rebuilt.out.splitlines()
+    assert run_script(*SEMANTIC).code == 0
 
 
 @pytest.mark.usefixtures("openai")
@@ -650,6 +815,7 @@ def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
 
     monkeypatch.setattr(embeddings, "load_cache", load)
     monkeypatch.setattr(embeddings, "save_cache", save)
+    monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     return paths
 
 
@@ -660,6 +826,8 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     tmp_path: Path,
     command: list[str],
 ) -> None:
+    run_script(*EMBED)
+
     result = run_script(*command)
 
     assert result.code == 0

@@ -138,6 +138,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Flytt:** `embeddings.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`. Skripten i roten bestämmer nu cachens plats i stället för `Path(__file__).parent`, och cachen ligger kvar i `<repo>/.cache/embeddings.json`. Se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
+**Senare:** sedan 2026-12-22 räknas en vektor som inte går att söka med som saknad, både i cachen och i svaret från OpenAI, se "Bara `embed` bygger cachen" nedan.
+
 ## 2026-12-04: Frågor cachas inte
 
 **Beslut:** Sökfrågan bäddas in med `embed_query`, som anropar `embed_texts` direkt och inte går via `embed_with_cache`. Frågor sparas aldrig i `.cache/`.
@@ -155,6 +157,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Frågor cachas inte:** se beslutet "Frågor cachas inte" ovan. `embed_query` anropar `embed_texts` direkt.
 
 **Cosinuslikhet i ren Python:** `cosine_similarity` använder `zip`, `sum` och `math.sqrt`, utan numpy. 90 vektorer × 1 536 dimensioner blir cirka 140 000 multiplikationer per fråga, vilket är försumbart. Ett nytt beroende behövs inte för det. `zip(strict=True)` gör att vektorer med olika dimensioner ger `ValueError` i stället för ett tyst felaktigt värde. När datamängden växer ersätts den här delen av numpy eller pgvector. Gränssnittet `semantic_search(chunks, index, user_groups, query_vector, top_k)` kan då behållas, men filtreringen måste fortfarande ske före rankningen, till exempel som ett `WHERE`-villkor i samma fråga.
+
+**Senare:** sedan 2026-12-22 innehåller `index` bara vektorer för de chunkar som användaren får se, se "Bara `embed` bygger cachen" nedan.
 
 **Poängnivåer:** OpenAIs vektorer är normaliserade (uppmätt norm 0,99946–1,00043). Med den här datan ger en bra träff cirka 0,5–0,6 och brus cirka 0,4–0,45. Den exakta titeln för DOC-007 som fråga gav 0,607, inte nära 1, eftersom frågan är fyra ord och chunken 600 tecken om annat. En framtida gräns för lägsta poäng måste sättas utifrån uppmätta värden som de här.
 
@@ -222,6 +226,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** sedan 2026-12-20 förbjuder kontraktet paketet att importera varje rotmodul, alltså `check_leaks`, `main`, `scripts` och `tests`. `test_the_package_may_not_import_any_root_module` i `tests/test_contracts.py` faller när en ny modul eller ett nytt paket i roten saknas i listan.
 
+**Senare:** `build_index` är borttagen. `main.py` och `check_leaks.py` läser cachen med `load_cache` från samma plats, se "Bara `embed` bygger cachen" nedan.
+
 **Senare:** `report` ligger sedan 2026-12-21 bredvid `retrieval` i det översta lagret, se "Rapporten ligger i paketet" nedan.
 
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
@@ -265,3 +271,23 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Beteendeändring:** en markör som saknas ger exit 1 i `check_leaks.py`, också när alla användare får OK. Rapporten skriver inte ut något om markörer, och dess exit-kod är densamma.
 
 **Kontroll:** `test_a_missing_marker_alone_fails_the_check` i `tests/test_check_leaks.py` tar bort markören i DOC-019 och byter plats på två markörer som samma användare ser. `test_a_marker_in_another_document_does_not_count` flyttar en markör till ett dokument med ett annat id, med ett id som börjar som chunk-id:na i DOC-019 och med samma id på en annan position. Mutanten `leak-check-ignores-missing-markers` i `scripts/lock_mutants.sh` låser exit-koden.
+
+## 2026-12-22: Bara `embed` bygger cachen
+
+**Beslut:** `semantic` och `check_leaks.py` läser bara cachen. `index_for_user` i `retrieval.py` filtrerar med `visible_chunks` först och slår sedan upp vektorer bara för de chunkar som användaren får se. Saknas någon av dem skrivs `<n> av <m> synliga chunkar saknar en giltig vektor i cachen. Kör embed först.` och programmet avslutas med exit 1 före varje anrop till OpenAI.
+
+**Varför:** förut bäddade den första sökningen in alla chunkar. En sökning som `revisor.extern`, som får se 6 av 90 chunkar, skickade då texten i alla 90 till OpenAI. Nu skickar en sökning bara frågan.
+
+**Vad som är en giltig vektor:** en JSON-lista med 1 536 tal, som är längden på vektorerna från `text-embedding-3-small`, där kvadratsumman är ändlig och större än noll. Ett heltal i JSON är ett tal, men `true`, `null` och strängen `"1.0"` är det inte. Typen `RankableVector` i `embeddings.py` är regeln. `load_cache` hoppar över allt som typen avvisar, och `_parse_vectors` avvisar ett svar från OpenAI med en sådan vektor. Regeln är densamma på båda ställena, eftersom `embed` annars räknar en trasig vektor som en träff i cachen. Då hade "Kör embed först" aldrig hjälpt.
+
+**Beteendeändringar:**
+- `semantic` och `check_leaks.py` med en tom eller ofullständig cache ger exit 1 i stället för att bygga cachen.
+- En trasig vektor i cachen hämtas om av `embed`. Förut räknades den som en träff.
+- En cachefil som inte är ett JSON-objekt i UTF-8 räknas som tom, och `embed` bygger om den. Förut gav den en traceback i `embed`, `semantic` och `check_leaks.py`.
+- Ett svar från OpenAI med en ogiltig vektor ger `status 200, svaret hade fel form (<n> fel)` och exit 1 i `embed`, `semantic` och `check_leaks.py`. `<n>` räknar varje ogiltig vektor en gång. Förut sparade `embed` vektorer med fel antal tal, bara nollor, `NaN`, `true` eller `"1.0"`. Som svar på en fråga gav `NaN`, `true` och `"1.0"` exit 0, och fel antal tal och bara nollor gav en traceback.
+
+**Alternativ:** låta bara sökningen kontrollera de vektorer den slår upp. Valdes bort, eftersom `embed` då hade behållit en trasig vektor.
+
+**Avgränsning:** läckagetestet skickar fortfarande dokumentens titlar som frågor. De byts mot frågorna i `data/eval.json` när den filen finns.
+
+**Kontroll:** `test_an_empty_cache_stops_a_search_before_any_request`, `test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs` och `test_an_unusable_vector_of_a_hidden_chunk_changes_nothing` i `tests/test_cli.py`. `test_an_unusable_vector_is_rejected_from_the_cache_and_from_openai` i `tests/test_embeddings.py` prövar samma värden på båda ställena. Mutanterna `semantic-missing-vectors-exits-zero` och `leak-check-missing-vectors-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.

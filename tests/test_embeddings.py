@@ -1,7 +1,9 @@
 import hashlib
 import json
+import math
 import tempfile
 from pathlib import Path
+lazy from collections.abc import Sequence
 
 import httpx
 import pytest
@@ -20,16 +22,27 @@ from permission_aware_rag.embeddings import (
 )
 from tests.conftest import (
     API_KEY,
+    FAKE_DIMENSIONS,
     FakeOpenAI,
     embedding_response,
     fake_vector,
     key_fragments_in,
 )
 
+VECTOR = [1.0] * 1536
+FAKE_ONES = [1.0] * FAKE_DIMENSIONS
+
 
 def error_response(status: int, code: object) -> httpx.Response:
     body = {"error": {"code": code, "message": f"Incorrect API key {API_KEY}"}}
     return httpx.Response(status, json=body)
+
+
+def answer_with(*vectors: Sequence[object]) -> dict[str, object]:
+    data = [
+        {"index": index, "embedding": vector} for index, vector in enumerate(vectors)
+    ]
+    return {"data": data, "usage": {"prompt_tokens": 3, "total_tokens": 3}}
 
 
 def test_sends_model_texts_and_key(openai: FakeOpenAI) -> None:
@@ -62,6 +75,10 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
         (
             httpx.Response(200, json={"data": API_KEY}),
             "status 200, svaret hade fel form (2 fel)",
+        ),
+        (
+            httpx.Response(200, json=answer_with(FAKE_ONES, FAKE_ONES[1:])),
+            "status 200, svaret hade fel form (1 fel)",
         ),
         *[
             (error_response(429, code), f"status 429, kod {code}")
@@ -194,10 +211,64 @@ def test_cache_round_trip(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "cache.json"
 
     assert load_cache(path) == {}
-    save_cache(path, {"k": [1.0]})
-    assert load_cache(path) == {"k": [1.0]}
-    assert json.loads(path.read_text(encoding="utf-8")) == {"k": [1.0]}
+    save_cache(path, {"k": VECTOR})
+    assert load_cache(path) == {"k": VECTOR}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"k": VECTOR}
     assert [item.name for item in path.parent.iterdir()] == ["cache.json"]
+
+
+def store_and_answer(openai: FakeOpenAI, path: Path, element: object) -> None:
+    vector = [element] * FAKE_DIMENSIONS
+    path.write_text(json.dumps({"k": vector}), encoding="utf-8")
+    body = json.dumps(answer_with(vector))
+    openai.responses.append(httpx.Response(200, content=body.encode()))
+
+
+@pytest.mark.parametrize("element", [1.0, 1, -0.5, 1e-30])
+def test_a_vector_of_numbers_is_accepted_from_the_cache_and_from_openai(
+    openai: FakeOpenAI, tmp_path: Path, element: float,
+) -> None:
+    path = tmp_path / "cache.json"
+    store_and_answer(openai, path, element)
+
+    vectors, _tokens = embed_texts(["a"], API_KEY)
+
+    assert vectors == [[element] * FAKE_DIMENSIONS]
+    assert load_cache(path) == {"k": vectors[0]}
+
+
+@pytest.mark.parametrize(
+    "element",
+    [
+        True,
+        "1.0",
+        None,
+        [1.0],
+        0,
+        math.nan,
+        math.inf,
+        pytest.param(1e200, id="sum-of-squares-too-large"),
+        pytest.param(10**400, id="too-large-for-a-float"),
+    ],
+)
+def test_an_unusable_vector_is_rejected_from_the_cache_and_from_openai(
+    openai: FakeOpenAI, tmp_path: Path, element: object,
+) -> None:
+    path = tmp_path / "cache.json"
+    store_and_answer(openai, path, element)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_texts(["a"], API_KEY)
+
+    assert str(caught.value) == "status 200, svaret hade fel form (1 fel)"
+    assert load_cache(path) == {}
+
+
+def test_only_a_vector_of_1536_numbers_is_loaded(tmp_path: Path) -> None:
+    path = tmp_path / "cache.json"
+    save_cache(path, {str(size): [1.0] * size for size in (8, 1535, 1536, 1537)})
+
+    assert load_cache(path) == {"1536": [1.0] * 1536}
 
 
 def test_embed_with_cache_sends_each_new_text_once(
@@ -259,7 +330,7 @@ def test_an_interrupted_save_keeps_the_old_cache(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
-    save_cache(path, {"old": [1.0]})
+    save_cache(path, {"old": VECTOR})
     write_text = Path.write_text
 
     def interrupted(self: Path, data: str, *_args: object, **_kwargs: object) -> int:
@@ -272,7 +343,7 @@ def test_an_interrupted_save_keeps_the_old_cache(
         save_cache(path, {"new": [2.0]})
 
     monkeypatch.undo()
-    assert load_cache(path) == {"old": [1.0]}
+    assert load_cache(path) == {"old": VECTOR}
 
 
 @pytest.mark.parametrize("step", ["write_text", "replace"])
