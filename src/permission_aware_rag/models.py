@@ -1,6 +1,8 @@
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
+lazy from pathlib import Path
 
 
 @dataclass(slots=True, kw_only=True)
@@ -33,6 +35,10 @@ class EvalCase:
     query: str
     document_id: str
     document_position: int
+
+
+class EvalCasesError(Exception):
+    pass
 
 
 Record = Mapping[str, object]
@@ -176,3 +182,11 @@ def load_eval_cases(data: object, documents: list[Document]) -> list[EvalCase]:
         case_ids.add(case.case_id)
         cases.append(case)
     return cases
+
+
+def read_eval_cases(path: Path, documents: list[Document]) -> list[EvalCase]:
+    try:
+        return load_eval_cases(json.loads(path.read_text(encoding="utf-8")), documents)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        reason = str(error).encode(errors="backslashreplace").decode()
+        raise EvalCasesError(reason) from error

@@ -104,8 +104,8 @@ mutants=(
     "leak-check-missing-vectors-exits-zero|$C|        write_line(f\"FEL {error}\")
         sys.exit(1)|        write_line(f\"FEL {error}\")
         sys.exit(0)"
-    "leak-check-unreadable-questions-exits-zero|$C|kunde inte läsas: {reason}\")
-        sys.exit(1)|kunde inte läsas: {reason}\")
+    "leak-check-unreadable-questions-exits-zero|$C|kunde inte läsas: {error}\")
+        sys.exit(1)|kunde inte läsas: {error}\")
         sys.exit(0)"
     "leak-check-findings-exit-zero|$C|    if any_error:
         sys.exit(1)|    if any_error:

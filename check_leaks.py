@@ -9,7 +9,11 @@ from dotenv import load_dotenv
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import EmbeddingError, embed_texts, load_cache
-from permission_aware_rag.models import load_documents, load_eval_cases
+from permission_aware_rag.models import (
+    EvalCasesError,
+    load_documents,
+    read_eval_cases,
+)
 from permission_aware_rag.retrieval import (
     MissingVectorsError,
     index_for_user,
@@ -133,11 +137,9 @@ def verified_errors(username: str, found: set[str]) -> list[str]:
 
 def _queries_or_exit(documents: list[Document]) -> list[str]:
     try:
-        data = json.loads(EVAL_FILE.read_text(encoding="utf-8"))
-        cases = load_eval_cases(data, documents)
-    except (OSError, ValueError, TypeError, RecursionError) as error:
-        reason = str(error).encode(errors="backslashreplace").decode()
-        write_line(f"FEL frågorna i data/eval.json kunde inte läsas: {reason}")
+        cases = read_eval_cases(EVAL_FILE, documents)
+    except EvalCasesError as error:
+        write_line(f"FEL frågorna i data/eval.json kunde inte läsas: {error}")
         sys.exit(1)
     return [case.query for case in cases]
 
