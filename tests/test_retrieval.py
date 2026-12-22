@@ -170,6 +170,27 @@ def test_hidden_chunks_do_not_change_the_hits_of_semantic_search(
     assert hits == semantic_search(corpus.visible, visible_index, groups, query, top_k)
 
 
+@pytest.mark.parametrize(
+    ("groups", "scores"),
+    [
+        (["it"], {"DOC-012-p28-c0": 1.0}),
+        (["hr", "it"], {"DOC-012-p28-c0": 1.0, "DOC-012-p11-c0": -1.0}),
+    ],
+    ids=["first-is-hidden", "both-are-visible"],
+)
+def test_two_documents_with_the_same_id_keep_their_own_vectors(
+    groups: list[str], scores: dict[str, float],
+) -> None:
+    first = chunk("DOC-012-p11-c0", ["hr"])
+    second = chunk("DOC-012-p28-c0", ["it"])
+    cache = {cache_key(first.text): [-1.0], cache_key(second.text): [1.0]}
+    index = index_for_user([first, second], ["hr", "it"], cache)
+
+    hits = semantic_search([first, second], index, groups, [1.0])
+
+    assert {item.chunk_id: score for score, item in hits} == scores
+
+
 def test_semantic_search_default_top_k_is_five() -> None:
     chunks = [chunk(f"DOC-{n:03d}-p{n}-c0", ["it"]) for n in range(7)]
     index = {item.chunk_id: [1.0, float(n)] for n, item in enumerate(chunks)}

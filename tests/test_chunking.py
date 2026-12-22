@@ -51,6 +51,7 @@ def test_overlapping_windows_of_four_cover_the_whole_text(
 )
 @example(text="", overlap=0, step=1)
 @example(text="abcdefgh", overlap=1, step=3)
+@example(text=" \r\n \r", overlap=1, step=1)
 def test_windows_cover_the_text_and_follow_size_and_overlap(
     text: str, overlap: int, step: int,
 ) -> None:
@@ -65,6 +66,17 @@ def test_windows_cover_the_text_and_follow_size_and_overlap(
         assert len(window) > overlap
     new_parts = windows[:1] + [window[overlap:] for window in windows[1:]]
     assert "".join(new_parts) == text
+
+
+def test_windows_start_one_step_apart_at_each_size_and_at_each_overlap() -> None:
+    text = "".join(map(chr, range(2 * CHUNK_SIZE)))
+    each_size = [(size, size // 6) for size in range(1, CHUNK_SIZE + 1)]
+    each_overlap = [(CHUNK_SIZE, overlap) for overlap in range(CHUNK_SIZE)]
+
+    for size, overlap in each_size + each_overlap:
+        starts = range(0, len(text) - overlap, size - overlap)
+        windows = [text[start : start + size] for start in starts]
+        assert chunk_text(text, size, overlap) == windows, (size, overlap)
 
 
 @given(text=st.text(), size=st.integers(), overlap=st.integers())
