@@ -17,6 +17,7 @@ MAX_TOKENS = 4096
 MAX_ATTEMPTS = 3
 TIMEOUT_SECONDS = 120.0
 SPEND_LIMIT_CODES = ("contract_spend_limit_reached", "enforced_spend_limit_reached")
+KEY_SHAPE = re.compile(r"[!-~]+")
 RETRY_AFTER_SHAPE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 
 
@@ -110,6 +111,9 @@ def _parse_result(response: httpx.Response) -> LLMResult:
 
 
 def create_message(system: str, parts: Sequence[str], api_key: str) -> LLMResult:
+    if not KEY_SHAPE.fullmatch(api_key):
+        msg = "nyckeln är tom eller har otillåtna tecken"
+        raise LLMError(msg)
     headers = {
         "Authorization": f"Bearer {api_key}",
         "anthropic-version": ANTHROPIC_VERSION,
@@ -132,8 +136,8 @@ def create_message(system: str, parts: Sequence[str], api_key: str) -> LLMResult
                 json=body,
                 timeout=TIMEOUT_SECONDS,
             )
-        except (UnicodeEncodeError, httpx.LocalProtocolError):
-            msg = "nyckeln eller texten har tecken som inte går att skicka"
+        except UnicodeEncodeError:
+            msg = "texten har tecken som inte går att skicka"
             raise LLMError(msg) from None
         except httpx.RequestError:
             last_failure = "transportfel"

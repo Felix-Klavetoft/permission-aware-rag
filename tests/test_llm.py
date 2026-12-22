@@ -3,6 +3,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpcore
 import httpx
 import pytest
 
@@ -48,6 +49,18 @@ def anthropic(monkeypatch: pytest.MonkeyPatch) -> FakeAnthropic:
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
     monkeypatch.setattr("time.sleep", fake.sleeps.append)
     return fake
+
+
+@pytest.fixture
+def answering_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def connect_tcp(
+        _backend: httpcore.SyncBackend, *_args: object, **_options: object,
+    ) -> httpcore.NetworkStream:
+        body = json.dumps(message()).encode()
+        head = f"HTTP/1.1 200 OK\r\ncontent-length: {len(body)}\r\n\r\n"
+        return httpcore.MockStream([head.encode() + body])
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
 
 
 def text_block(text: str) -> dict[str, str]:
@@ -293,34 +306,49 @@ def test_a_retry_after_that_is_not_a_number_of_seconds_gives_the_backoff(
     assert anthropic.sleeps == [1]
 
 
-@pytest.mark.parametrize(
-    ("part", "api_key"), [("\ud800", API_KEY), (CHUNK, API_KEY + "å")],
-)
-def test_a_key_or_a_text_that_cannot_be_sent_fails_before_any_request(
-    anthropic: FakeAnthropic, part: str, api_key: str,
+def test_a_text_that_cannot_be_sent_fails_before_any_request(
+    anthropic: FakeAnthropic,
 ) -> None:
     with pytest.raises(LLMError) as caught:
-        create_message(INSTRUCTIONS, [part], api_key)
+        create_message(INSTRUCTIONS, ["\ud800"], API_KEY)
 
-    assert str(caught.value) == (
-        "nyckeln eller texten har tecken som inte går att skicka"
-    )
+    assert str(caught.value) == "texten har tecken som inte går att skicka"
     assert anthropic.requests == []
 
 
-def test_a_key_that_is_an_illegal_header_is_not_retried_or_shown(
-    anthropic: FakeAnthropic, capsys: pytest.CaptureFixture[str],
+@pytest.mark.usefixtures("answering_network")
+def test_a_key_that_is_sent_is_not_in_the_debug_log(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    illegal = f"Illegal header value b'Bearer {API_KEY}\\n'"
-    anthropic.answers.append(httpx.LocalProtocolError(illegal))
+    caplog.set_level(logging.DEBUG)
+
+    assert ask().text == "svar"
+
+    assert "httpcore.http11" in {record.name for record in caplog.records}
+    assert key_fragments_in(caplog.text) == []
+
+
+@pytest.mark.usefixtures("answering_network")
+@pytest.mark.parametrize(
+    "api_key",
+    [
+        *[API_KEY + end for end in ("\n", "\r\n", " ", "\t", "\0", "å")],
+        "\n" + API_KEY,
+        f"{API_KEY}\r\nx-injected: {API_KEY}",
+        "",
+    ],
+)
+def test_a_key_with_an_illegal_character_is_not_sent_or_logged(
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    api_key: str,
+) -> None:
+    caplog.set_level(logging.DEBUG)
 
     with pytest.raises(LLMError) as caught:
-        create_message(INSTRUCTIONS, [CHUNK], API_KEY + "\n")
+        create_message(INSTRUCTIONS, [CHUNK], api_key)
 
-    assert str(caught.value) == (
-        "nyckeln eller texten har tecken som inte går att skicka"
-    )
-    assert [request.headers["authorization"] for request in anthropic.requests] == [
-        f"Bearer {API_KEY}\n",
-    ]
+    assert key_fragments_in(caplog.text) == []
+    assert caplog.records == []
+    assert str(caught.value) == "nyckeln är tom eller har otillåtna tecken"
     assert capsys.readouterr() == ("", "")
