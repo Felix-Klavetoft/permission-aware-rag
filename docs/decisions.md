@@ -351,14 +351,21 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Nyckeln:** skickas i `Authorization: Bearer`. API overview kallar `x-api-key` en äldre reservväg.
 
-**Omförsök:** högst tre försök. Status och svarshuvuden gäller så snart de har kommit, även om kroppen sedan inte kommer fram hel eller inte går att packa upp. Därför strömmar klienten svaret. `httpx.post` läser hela kroppen innan den lämnar ifrån sig statusen. Klienten avgör i den här ordningen om ett svar med status 4xx eller 5xx försöks om:
+**Omförsök:** högst tre försök. Status och svarshuvuden gäller så snart de har kommit, även om kroppen är trasig. Därför strömmar klienten svaret. `httpx.post` läser hela kroppen innan den lämnar ifrån sig statusen. Klienten avgör i den här ordningen om ett svar med status 4xx eller 5xx försöks om:
 1. Status 402, eller `error.details.error_code` `enforced_spend_limit_reached` eller `contract_spend_limit_reached`, betyder att krediten, betalningen eller utgiftstaket stoppar anropet. Det försöks aldrig om, inte ens med `x-should-retry: true`.
 2. `x-should-retry: false` försöks aldrig om, och `x-should-retry: true` försöks om oavsett status.
 3. Annars försöks 429 och alla 5xx om. Andra 4xx gör det inte. Anthropics SDK försöker också om 408 och 409, men det gör inte den här klienten.
 
-Ett sådant svar bedöms bara efter status och `x-should-retry` när kroppen inte kommer fram hel, inte går att packa upp, inte går att läsa som JSON eller saknar felkoden. Ett utgiftstak som du själv har satt i Claude Console ger status 400 och försöks därför inte om.
+Ett sådant svar bedöms bara efter status och `x-should-retry` när kroppen är trasig, inte går att läsa som JSON eller saknar felkoden. Ett utgiftstak som du själv har satt i Claude Console ger status 400 och försöks därför inte om.
 
-Ett transportfel försöks också om. Dit räknas att servern är tyst i mer än 120 sekunder innan svarshuvudena har kommit. Dit räknas också ett svar med status 2xx vars kropp inte kommer fram hel eller inte går att packa upp, men det försöks inte om när det har `x-should-retry: false`.
+Ett transportfel försöks också om. Dit räknas att servern är tyst i mer än 120 sekunder innan svarshuvudena har kommit. Dit räknas också ett svar med status 2xx vars kropp är trasig, men det försöks inte om när det har `x-should-retry: false`.
+
+En kropp är trasig i tre fall:
+- httpx avbryter läsningen med ett fel, till exempel när anslutningen stängs innan hela den angivna längden eller den sista chunken har kommit, eller när servern är tyst i mer än 120 sekunder.
+- Den är komprimerad med gzip, men går inte att packa upp till slutet med rätt kontrollsumma.
+- Den är kodad med något annat än gzip. Klienten ber bara om gzip.
+
+Klienten packar upp gzip själv. httpx 0.29.0 ger inget fel när en gzip-ström är avkortad, utan lämnar tillbaka det som gick att packa upp. En avkortad kropp utan komprimering är trasig bara i det första fallet. Annars ger den `svaret hade fel form` vid status 2xx, eftersom den inte går att läsa som JSON, och försöks inte om.
 
 En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd. Den ger `svaret hade fel form`, även när kroppen ser ut som ett svar från modellen, och försöks aldrig om.
 
