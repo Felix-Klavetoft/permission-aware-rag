@@ -162,6 +162,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Poängnivåer:** OpenAIs vektorer är normaliserade (uppmätt norm 0,99946–1,00043). Med den här datan ger en bra träff cirka 0,5–0,6 och brus cirka 0,4–0,45. Den exakta titeln för DOC-007 som fråga gav 0,607, inte nära 1, eftersom frågan är fyra ord och chunken 600 tecken om annat. En framtida gräns för lägsta poäng måste sättas utifrån uppmätta värden som de här.
 
+**Senare:** gränsen för `ask` är mätt med `eval`, se "Hämtningen är mätt" nedan.
+
 ## 2026-12-04: Semantiskt läckagetest
 
 **Beslut:** `check_leaks.py` har en andra kontroll. Alla 30 titlar bäddas in som frågor i en enda batch. För varje användare och fråga körs `semantic_search` med `top_k` lika med antalet chunkar, så att hela den synliga mängden returneras. Varje returnerat chunk-id ska börja med `{doc.id}-p{position}-` för ett dokument som användaren får se, och varje sådant dokument ska ge minst en träff.
@@ -230,7 +232,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** `build_index` är borttagen. `main.py` och `check_leaks.py` läser cachen med `load_cache` från samma plats, se "Bara `embed` bygger cachen" nedan.
 
-**Senare:** `report` ligger sedan 2026-12-21 bredvid `retrieval` i det översta lagret, se "Rapporten ligger i paketet" nedan.
+**Senare:** `report` ligger sedan 2026-12-21 bredvid `retrieval` i det översta lagret, se "Rapporten ligger i paketet" nedan. Sedan 2026-12-22 ligger `evaluation` också där, se "Hämtningen är mätt" nedan.
 
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
 
@@ -307,3 +309,28 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Alternativ:** en egen modul för fallen. Valdes bort, eftersom den hade blivit ett nytt lager i kontraktet och `models.py` redan läser in den andra datafilen på samma sätt.
 
 **Kontroll:** `tests/test_eval_data.py` prövar den incheckade filen: varje dokument har ett fall, varje användare har minst ett fall med ett dokument som hen får se och ett som hen inte får se, och ingen fråga lånar en titel eller ett utdrag. `test_rejects_invalid_eval_cases` i `tests/test_models.py` har ett fall per regel. `test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was` i `tests/test_cli.py` jämför det som skickas med frågorna i filen. Mutanten `leak-check-unreadable-questions-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
+
+## 2026-12-22: Hämtningen är mätt
+
+**Beslut:** `ask` ska använda `top_k` 3 och tröskeln 0,50. Det är det bästa av de 15 paren i `reports/eval.md`, som `uv run python main.py data/documents.json eval` skrev i en körning mot riktiga OpenAI. Värdena läggs i koden när `ask` byggs, eftersom inget läser dem före det. `semantic` har kvar standardvärdet 5 för `--top-k` och har ingen tröskel.
+
+**Vad som mäts:** ett fall är en fråga i `data/eval.json` ställd av en användare. 30 frågor och 7 användare ger 210 fall. I 103 av dem får användaren se måldokumentet, i 107 inte. För varje par räknas två andelar:
+- Fall med synligt måldokument där en chunk ur måldokumentet är bland de `top_k` första träffarna och har en likhet över tröskeln.
+- Fall med osynligt måldokument där ingen träff har en likhet över tröskeln.
+
+Över tröskeln betyder större än. En träff på exakt 0,50 räknas inte. `ask` ska jämföra på samma sätt.
+
+**Varför det paret:** summan av andelarna är störst, 0,864 + 0,897 = 1,761. `top_k` 5 ger samma andelar vid 0,50, och då väljs det lägsta. Näst bästa tröskel är 0,55 med summan 1,689. Den ger ingen träff i något fall med osynligt måldokument, men hittar bara 0,689 av de synliga. Vid `top_k` 3 och tröskeln 0,45 hittas alla synliga måldokument. Det som missas vid 0,50 stoppas alltså av tröskeln, inte av ordningen på träffarna.
+
+**Vad siffrorna inte säger:**
+- En träff i ett fall med osynligt måldokument är ingen läcka. Sökningen rankar bara det som användaren får se. Träffen kan till och med vara relevant: `lina.ost` får inte se DOC-012 på position 11, men hon får se kopian på position 28, som också handlar om nätverket. Facit gäller måldokumentet, så ett sådant fall räknas ändå som fel. Läckor prövas av `check_leaks.py`.
+- Paret är valt på samma 30 frågor som det är mätt på. Ändras frågorna, dokumenten, chunkningen eller modellen måste `eval` köras igen.
+- Dokument som delas med `alla-anstallda` väger tyngst. De är 13 av 30, men sex av sju användare får se dem, så de står för 78 av de 103 fallen med synligt måldokument.
+
+**Facit kommer inte från sökningen:** `evaluation.py` räknar ut vem som får se måldokumentet från `allowed_groups`. Modulen ligger i samma lager som `retrieval`, och moduler i samma lager får inte importera varandra. Ett fel i `visible_chunks` kan därför inte också hamna i facit.
+
+**Frågefilen läses på ett ställe:** `read_eval_cases` i `models.py` läser `data/eval.json` åt både `eval` och `check_leaks.py`. Utskriften från `check_leaks.py` är densamma som förut.
+
+**Alternativ:** lägga mätningen i ett eget lager över `retrieval`, så att den själv kan söka. Valdes bort, eftersom facit då hade kunnat hämtas från sökningens kod utan att något kontrakt föll.
+
+**Kontroll:** sju körningar av `eval` mot riktiga OpenAI, fem med en cache och två efter att `embed` hade byggt om den, gav samma `reports/eval.md`. Ett fristående skript som inte importerar paketet räknade fram samma 15 rader och samma par. Körningarna gjordes i en isolerad kopia, och bara `reports/eval.md` sparades. `embed` kördes i samma kopia och gav 90 nya vektorer med 1 536 tal, och sedan 90 träffar i cachen. Reglerna prövas i `tests/test_evaluation.py`, och kommandot med valda vektorer i `tests/test_eval_command.py`. Mutanterna med `eval` i namnet i `scripts/lock_mutants.sh` låser nyckeln, cachens plats och exit-koderna.
