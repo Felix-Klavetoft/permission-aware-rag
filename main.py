@@ -142,6 +142,17 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     write_line(f"{len(results)} träffar")
 
 
+def _save_report(name: str, text: str) -> None:
+    folder = Path("reports")
+    folder.mkdir(exist_ok=True)
+    unfinished = folder / f"{name}.tmp"
+    try:
+        unfinished.write_text(text, encoding="utf-8")
+        unfinished.replace(folder / name)
+    finally:
+        unfinished.unlink(missing_ok=True)
+
+
 def _eval_cases_or_exit(
     documents: list[Document], groups_per_user: list[list[str]],
 ) -> list[EvalCase]:
@@ -188,17 +199,13 @@ def _eval(data: Data) -> None:
     ]
     text = "\n".join(build_evaluation(len(cases), len(groups_per_user), trials))
     write_line(text)
-
-    Path("reports").mkdir(exist_ok=True)
-    Path("reports/eval.md").write_text(text, encoding="utf-8")
+    _save_report("eval.md", text)
 
 
 def _report(data: Data) -> None:
     text = "\n".join(build_report(data))
     write_line(text)
-
-    Path("reports").mkdir(exist_ok=True)
-    Path("reports/report.md").write_text(text, encoding="utf-8")
+    _save_report("report.md", text)
 
 
 def _parser() -> argparse.ArgumentParser:

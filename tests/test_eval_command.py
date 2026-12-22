@@ -1,5 +1,7 @@
+import errno
 import json
 import math
+import os
 import shutil
 from dataclasses import dataclass
 from typing import Any
@@ -9,7 +11,7 @@ import httpx
 import pytest
 
 from permission_aware_rag.embeddings import cache_key
-from tests.conftest import FAKE_DIMENSIONS, ROOT
+from tests.conftest import FAKE_DIMENSIONS, ROOT, fill_the_disk_under_reports
 lazy from tests.conftest import FakeOpenAI, Run, ScriptRunner
 
 Records = list[dict[str, Any]]
@@ -91,6 +93,15 @@ def vector(similarities: list[float]) -> list[float]:
     return [*similarities, rest, *padding]
 
 
+def question_vectors() -> httpx.Response:
+    data = [
+        {"index": index, "embedding": vector(axis)}
+        for index, axis in enumerate(QUESTION_AXES)
+    ]
+    usage = {"prompt_tokens": 3, "total_tokens": 3}
+    return httpx.Response(200, json={"data": data, "usage": usage})
+
+
 @dataclass
 class EvalApp:
     folder: Path
@@ -136,12 +147,7 @@ def test_eval_prints_the_measurement_and_saves_it_in_the_working_directory(
     openai: FakeOpenAI, eval_app: EvalApp,
 ) -> None:
     eval_app.write_cache()
-    data = [
-        {"index": index, "embedding": vector(axis)}
-        for index, axis in enumerate(QUESTION_AXES)
-    ]
-    usage = {"prompt_tokens": 3, "total_tokens": 3}
-    openai.responses.append(httpx.Response(200, json={"data": data, "usage": usage}))
+    openai.responses.append(question_vectors())
 
     result = eval_app.run(USERS, CASES)
 
@@ -186,3 +192,17 @@ def test_a_failed_embedding_leaves_the_last_measurement_as_it_was(
 
     assert (result.code, result.out) == (1, "")
     assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+
+
+def test_a_failed_write_leaves_only_the_last_measurement(
+    openai: FakeOpenAI, eval_app: EvalApp, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    fill_the_disk_under_reports(monkeypatch)
+
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+        eval_app.run(USERS, CASES)
+
+    assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+    assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]

@@ -1,6 +1,8 @@
+import errno
 import hashlib
 import json
 import logging
+import os
 import runpy
 import sys
 from collections.abc import Callable
@@ -90,6 +92,18 @@ def _no_dotenv(*_args: object, **_kwargs: object) -> bool:
 def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("dotenv.load_dotenv", _no_dotenv)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
+def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    write_text = Path.write_text
+
+    def cut_short(self: Path, data: str, encoding: str) -> int:
+        if self.parent.name != "reports":
+            return write_text(self, data, encoding=encoding)
+        write_text(self, data[:5], encoding=encoding)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(Path, "write_text", cut_short)
 
 
 @pytest.fixture

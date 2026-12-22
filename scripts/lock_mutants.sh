@@ -35,12 +35,8 @@ mutants=(
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
     "key-on-eval-stdout|$M|    write_line(text)
-
-    Path(\"reports\").mkdir(exist_ok=True)
-    Path(\"reports/eval.md\")|    write_line(f\"{text} {api_key}\")
-
-    Path(\"reports\").mkdir(exist_ok=True)
-    Path(\"reports/eval.md\")"
+    _save_report(\"eval.md\"|    write_line(f\"{text} {api_key}\")
+    _save_report(\"eval.md\""
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
     "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
@@ -67,7 +63,7 @@ mutants=(
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"
     "negative-top-k-reaches-ranking|$M|args.top_k < 1:|args.top_k == 0:"
     "top-k-error-exits-one|$M|parser.error(\"--top-k måste vara minst 1\")|_fail(\"--top-k måste vara minst 1\")"
-    "unchunkable-report-exits-three|$M|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")|    Path(\"reports/report.md\").write_text(text, encoding=\"utf-8\")
+    "unchunkable-report-exits-three|$M|    _save_report(\"report.md\", text)|    _save_report(\"report.md\", text)
     if \"kunde inte chunkas\" in text:
         sys.exit(3)"
     "embed-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)

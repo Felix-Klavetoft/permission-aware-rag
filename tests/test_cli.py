@@ -1,3 +1,4 @@
+import errno
 import json
 import math
 import os
@@ -20,6 +21,7 @@ from tests.conftest import (
     DotenvKey,
     FakeOpenAI,
     ScriptRunner,
+    fill_the_disk_under_reports,
     key_fragments_in,
     load_data,
     load_eval_data,
@@ -180,6 +182,21 @@ def test_report_matches_the_committed_report(
     assert result.code == 0
     assert result.out == committed + "\n"
     assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+
+
+def test_a_failed_write_leaves_only_the_last_report(
+    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = tmp_path / "reports" / "report.md"
+    saved.parent.mkdir()
+    saved.write_text("förra rapporten", encoding="utf-8")
+    fill_the_disk_under_reports(monkeypatch)
+
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+        run_script(*MAIN)
+
+    assert saved.read_text(encoding="utf-8") == "förra rapporten"
+    assert list(saved.parent.iterdir()) == [saved]
 
 
 def test_report_on_clean_data_says_none_everywhere(
