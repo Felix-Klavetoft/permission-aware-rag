@@ -331,7 +331,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Frågefilen läses på ett ställe:** `read_eval_cases` i `models.py` läser `data/eval.json` åt både `eval` och `check_leaks.py`. Utskriften från `check_leaks.py` är densamma som förut.
 
-**En misslyckad skrivning rör inte den förra mätningen:** `_save_report` i `main.py` skriver filen i en temporär mapp i `reports/` och byter sedan ut den gamla filen i ett steg. Går skrivningen fel tas mappen bort, och den gamla filen ligger kvar. Varje körning har sin egen mapp, så körningar som överlappar kan inte skriva i eller ta bort varandras fil. Den som blir klar sist avgör vad som sparas. Dödas programmet mitt i skrivningen ligger mappen kvar och får raderas. Rapporten sparas på samma sätt. Förut skrev den direkt i `reports/report.md`, så en skrivning som avbröts lämnade en avhuggen fil.
+**En misslyckad skrivning rör inte den förra mätningen:** `_save_report` i `main.py` skriver filen i en temporär mapp i `reports/` och byter sedan ut den gamla filen i ett steg. Går skrivningen fel tas mappen bort, och den gamla filen ligger kvar. Varje körning har sin egen mapp, så körningar som överlappar kan inte skriva i eller ta bort varandras fil. Den körning som byter ut filen sist avgör vad som sparas, även om en annan körning avslutas senare. Dödas programmet mitt i skrivningen ligger mappen kvar och får raderas. Rapporten sparas på samma sätt. Förut skrev den direkt i `reports/report.md`, så en skrivning som avbröts lämnade en avhuggen fil.
 
 **Alternativ:** lägga mätningen i ett eget lager över `retrieval`, så att den själv kan söka. Valdes bort, eftersom facit då hade kunnat hämtas från sökningens kod utan att något kontrakt föll.
 
