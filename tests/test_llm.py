@@ -2,6 +2,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
+lazy from collections.abc import Iterator
 
 import httpcore
 import httpx
@@ -16,7 +17,9 @@ CHUNK = "HEMLIG-CHUNK: anställda har 25 semesterdagar"
 SECRETS = f"{API_KEY} {CHUNK}"
 GAVE_UP = "gav upp efter 3 försök: "
 SPENT = "krediten, betalningen eller utgiftstaket stoppar anropet"
+NO_RETRY = "anropet ska inte göras om"
 WRONG_SHAPE = "status 200, svaret hade fel form"
+REDIRECTED = "status 307, svaret hade fel form"
 NESTED = "[" * 200_000 + "]" * 200_000
 LONG_NUMBER = "1" * 4301
 
@@ -79,6 +82,10 @@ def answered(**changes: object) -> httpx.Response:
     return httpx.Response(200, json=message(**changes))
 
 
+def hyphenated(headers: dict[str, str]) -> dict[str, str]:
+    return {name.replace("_", "-"): value for name, value in headers.items()}
+
+
 def failed(
     status: int, error_code: object = None, **headers: str,
 ) -> httpx.Response:
@@ -88,8 +95,24 @@ def failed(
     return httpx.Response(
         status,
         json={"type": "error", "error": error},
-        headers={name.replace("_", "-"): value for name, value in headers.items()},
+        headers=hyphenated(headers),
     )
+
+
+class CutOffBody(httpx.SyncByteStream):
+    def __iter__(self) -> Iterator[bytes]:
+        yield f'{{"error": "{SECRETS}'.encode()
+        raise httpx.RemoteProtocolError(SECRETS)
+
+
+def cut_off(status: int, **headers: str) -> httpx.Response:
+    return httpx.Response(status, headers=hyphenated(headers), stream=CutOffBody())
+
+
+def not_the_gzip_it_says(status: int, **headers: str) -> httpx.Response:
+    names = hyphenated(headers) | {"content-encoding": "gzip"}
+    body = httpx.ByteStream(SECRETS.encode())
+    return httpx.Response(status, headers=names, stream=body)
 
 
 def ask() -> LLMResult:
@@ -173,10 +196,20 @@ def test_an_answer_that_stopped_early_keeps_its_stop_reason(
         *[
             (
                 failed(status, x_should_retry="false", retry_after="1"),
-                f"status {status}, anropet ska inte göras om",
+                f"status {status}, {NO_RETRY}",
             )
             for status in (429, 500, 529)
         ],
+        (cut_off(400), "status 400"),
+        (cut_off(402), f"status 402, {SPENT}"),
+        (cut_off(402, x_should_retry="true"), f"status 402, {SPENT}"),
+        (cut_off(429, x_should_retry="false"), f"status 429, {NO_RETRY}"),
+        (cut_off(500, x_should_retry="false"), f"status 500, {NO_RETRY}"),
+        (cut_off(200, x_should_retry="false"), f"transportfel, {NO_RETRY}"),
+        (
+            not_the_gzip_it_says(500, x_should_retry="false"),
+            f"status 500, {NO_RETRY}",
+        ),
         (httpx.Response(400, text=NESTED), "status 400"),
         (httpx.Response(200, text=SECRETS), WRONG_SHAPE),
         (httpx.Response(200, text=NESTED), WRONG_SHAPE),
@@ -187,10 +220,15 @@ def test_an_answer_that_stopped_early_keeps_its_stop_reason(
         (answered(stop_reason=None), WRONG_SHAPE),
         (answered(usage={"input_tokens": 1}), WRONG_SHAPE),
         (answered(usage={"input_tokens": "1", "output_tokens": 1}), WRONG_SHAPE),
-        (
-            httpx.Response(302, headers={"location": "https://example.com"}),
-            "status 302, svaret hade fel form",
-        ),
+        *[
+            (
+                httpx.Response(307, headers={"location": url}, json=message()),
+                REDIRECTED,
+            )
+            for url in ("https://example.com", "http://x:abc/", "https://xn--/")
+        ],
+        (cut_off(307, location="/other", x_should_retry="true"), REDIRECTED),
+        (httpx.Response(600, json=message()), "status 600, svaret hade fel form"),
     ],
 )
 def test_a_permanent_failure_fails_at_once_with_only_a_fixed_text(
@@ -231,7 +269,11 @@ def test_a_permanent_failure_fails_at_once_with_only_a_fixed_text(
         (httpx.ConnectError(SECRETS), "transportfel"),
         (httpx.ReadTimeout(SECRETS), "transportfel"),
         (httpx.RemoteProtocolError(SECRETS), "transportfel"),
-        (httpx.DecodingError(SECRETS), "transportfel"),
+        (cut_off(200), "transportfel"),
+        (not_the_gzip_it_says(200), "transportfel"),
+        (cut_off(409, x_should_retry="true"), "status 409"),
+        (cut_off(429), "status 429"),
+        (cut_off(500), "status 500"),
     ],
 )
 def test_a_transient_failure_is_retried_with_the_same_request(
@@ -290,6 +332,17 @@ def test_retry_after_sets_the_wait_within_the_three_attempts(
         ask()
 
     assert anthropic.sleeps == [30, 0.5]
+
+
+@pytest.mark.parametrize("status", [200, 429, 500])
+def test_retry_after_is_followed_when_the_body_is_cut_off(
+    anthropic: FakeAnthropic, status: int,
+) -> None:
+    anthropic.answers.extend([cut_off(status, retry_after="30"), answered()])
+
+    ask()
+
+    assert anthropic.sleeps == [30]
 
 
 @pytest.mark.parametrize(
