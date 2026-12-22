@@ -98,12 +98,27 @@ def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     write_text = Path.write_text
 
     def cut_short(self: Path, data: str, encoding: str) -> int:
-        if self.parent.name != "reports":
+        if "reports" not in self.parts:
             return write_text(self, data, encoding=encoding)
         write_text(self, data[:5], encoding=encoding)
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(Path, "write_text", cut_short)
+
+
+def overlap_the_next_save_under_reports(
+    monkeypatch: pytest.MonkeyPatch, other_run: Callable[[], None],
+) -> None:
+    write_text = Path.write_text
+
+    def write_then_let_the_other_run(self: Path, data: str, encoding: str) -> int:
+        written = write_text(self, data, encoding=encoding)
+        if "reports" in self.parts:
+            monkeypatch.setattr(Path, "write_text", write_text)
+            other_run()
+        return written
+
+    monkeypatch.setattr(Path, "write_text", write_then_let_the_other_run)
 
 
 @pytest.fixture

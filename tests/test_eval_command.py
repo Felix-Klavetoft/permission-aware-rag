@@ -11,7 +11,12 @@ import httpx
 import pytest
 
 from permission_aware_rag.embeddings import cache_key
-from tests.conftest import FAKE_DIMENSIONS, ROOT, fill_the_disk_under_reports
+from tests.conftest import (
+    FAKE_DIMENSIONS,
+    ROOT,
+    fill_the_disk_under_reports,
+    overlap_the_next_save_under_reports,
+)
 lazy from tests.conftest import FakeOpenAI, Run, ScriptRunner
 
 Records = list[dict[str, Any]]
@@ -205,4 +210,23 @@ def test_a_failed_write_leaves_only_the_last_measurement(
         eval_app.run(USERS, CASES)
 
     assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+    assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
+    openai: FakeOpenAI, eval_app: EvalApp, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    eval_app.write_cache()
+    openai.responses += [question_vectors(), question_vectors()]
+
+    def other_run() -> None:
+        fill_the_disk_under_reports(monkeypatch)
+        with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+            eval_app.run(USERS, CASES)
+
+    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    result = eval_app.run(USERS, CASES)
+
+    assert result.code == 0
+    assert eval_app.saved.read_text(encoding="utf-8") == MEASUREMENT
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]

@@ -26,6 +26,7 @@ from tests.conftest import (
     load_data,
     load_eval_data,
     no_sleep,
+    overlap_the_next_save_under_reports,
 )
 
 MAIN = ["main.py", str(DATA_FILE)]
@@ -196,6 +197,24 @@ def test_a_failed_write_leaves_only_the_last_report(
         run_script(*MAIN)
 
     assert saved.read_text(encoding="utf-8") == "förra rapporten"
+    assert list(saved.parent.iterdir()) == [saved]
+
+
+def test_two_reports_at_the_same_time_both_succeed(
+    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = tmp_path / "reports" / "report.md"
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+    codes: list[int] = []
+
+    def other_run() -> None:
+        codes.append(run_script(*MAIN).code)
+
+    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    codes.append(run_script(*MAIN).code)
+
+    assert codes == [0, 0]
+    assert saved.read_text(encoding="utf-8") == committed
     assert list(saved.parent.iterdir()) == [saved]
 
 

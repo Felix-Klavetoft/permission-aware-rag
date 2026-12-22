@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, NoReturn
 
 from dotenv import load_dotenv
@@ -145,12 +146,10 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
 def _save_report(name: str, text: str) -> None:
     folder = Path("reports")
     folder.mkdir(exist_ok=True)
-    unfinished = folder / f"{name}.tmp"
-    try:
+    with TemporaryDirectory(dir=folder) as own_folder:
+        unfinished = Path(own_folder) / name
         unfinished.write_text(text, encoding="utf-8")
         unfinished.replace(folder / name)
-    finally:
-        unfinished.unlink(missing_ok=True)
 
 
 def _eval_cases_or_exit(
