@@ -8,6 +8,7 @@ import pytest
 import check_leaks
 from check_leaks import verified_errors
 from permission_aware_rag import models, retrieval
+from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
 from tests.conftest import DATA_FILE, load_data
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 lazy from tests.conftest import FakeOpenAI, ScriptRunner
@@ -285,6 +286,18 @@ def test_a_marker_in_another_document_does_not_count(
 
     assert result.code == 1
     assert result.out.splitlines()[-1] == f"FEL markör saknas: {missing}"
+
+
+@pytest.mark.parametrize("chunk_index", [0, 1, 2])
+def test_a_marker_counts_in_any_chunk_of_its_document(chunk_index: int) -> None:
+    documents = models.load_documents(load_data())
+    documents[18].text = "x" * CHUNK_SIZE * chunk_index + "NV-19"
+    chunks = chunk_all(documents)
+
+    holders = [chunk.chunk_id for chunk in chunks if "NV-19" in chunk.text]
+
+    assert holders == [f"DOC-019-p18-c{chunk_index}"]
+    assert check_leaks.missing_markers(documents, chunks) == []
 
 
 ANNA = ["alla-anstallda", "hr"]
