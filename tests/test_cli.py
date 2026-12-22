@@ -22,6 +22,7 @@ from tests.conftest import (
     ScriptRunner,
     key_fragments_in,
     load_data,
+    load_eval_data,
     no_sleep,
 )
 
@@ -656,7 +657,7 @@ def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
     ("command", "questions"),
     [
         (SEMANTIC, ["a"]),
-        (CHECK_LEAKS, [document["title"] for document in load_data()["documents"]]),
+        (CHECK_LEAKS, [case["query"] for case in load_eval_data()["cases"]]),
     ],
     ids=["semantic", "check-leaks"],
 )

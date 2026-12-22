@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import EmbeddingError, embed_texts, load_cache
-from permission_aware_rag.models import load_documents
+from permission_aware_rag.models import load_documents, load_eval_cases
 from permission_aware_rag.retrieval import (
     MissingVectorsError,
     index_for_user,
@@ -21,6 +21,7 @@ lazy from permission_aware_rag.models import Chunk, Document
 lazy from permission_aware_rag.retrieval import Index
 
 DATA_FILE = Path(__file__).parent / "data" / "documents.json"
+EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 MARKER_COUNT = 30
 
@@ -130,8 +131,19 @@ def verified_errors(username: str, found: set[str]) -> list[str]:
     return errors
 
 
+def _queries_or_exit(documents: list[Document]) -> list[str]:
+    try:
+        data = json.loads(EVAL_FILE.read_text(encoding="utf-8"))
+        cases = load_eval_cases(data, documents)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        reason = str(error).encode(errors="backslashreplace").decode()
+        write_line(f"FEL frågorna i data/eval.json kunde inte läsas: {reason}")
+        sys.exit(1)
+    return [case.query for case in cases]
+
+
 def _indexes_and_query_vectors(
-    users: list[dict[str, Any]], chunks: list[Chunk], documents: list[Document],
+    users: list[dict[str, Any]], chunks: list[Chunk], queries: list[str],
 ) -> tuple[list[Index], list[Vector]]:
     load_dotenv(Path(__file__).parent / ".env")
     api_key = os.environ.get("OPENAI_API_KEY")
@@ -143,7 +155,7 @@ def _indexes_and_query_vectors(
         indexes = [
             index_for_user(chunks, user.get("groups", []), cache) for user in users
         ]
-        query_vectors, _tokens = embed_texts([doc.title for doc in documents], api_key)
+        query_vectors, _tokens = embed_texts(queries, api_key)
     except MissingVectorsError as error:
         write_line(f"FEL {error}")
         sys.exit(1)
@@ -199,9 +211,10 @@ def main() -> None:
     with DATA_FILE.open(encoding="utf-8") as file:
         data: dict[str, Any] = json.load(file)
     documents = load_documents(data)
+    queries = _queries_or_exit(documents)
     chunks = chunk_all(documents)
     indexes, query_vectors = _indexes_and_query_vectors(
-        data["users"], chunks, documents,
+        data["users"], chunks, queries,
     )
 
     any_error = False

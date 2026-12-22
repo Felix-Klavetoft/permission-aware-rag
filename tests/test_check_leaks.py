@@ -9,10 +9,11 @@ import check_leaks
 from check_leaks import verified_errors
 from permission_aware_rag import models, retrieval
 from tests.conftest import DATA_FILE, load_data
-lazy from permission_aware_rag.models import Chunk, Document
-lazy from tests.conftest import ScriptRunner
+lazy from permission_aware_rag.models import Chunk, Document, EvalCase
+lazy from tests.conftest import FakeOpenAI, ScriptRunner
 
 HIDDEN_FROM_AUDITOR = ", ".join(f"NV-{n:02d}" for n in range(1, 31) if n not in {7, 10})
+UNREADABLE_QUESTIONS = "FEL frågorna i data/eval.json kunde inte läsas: "
 
 
 @pytest.mark.usefixtures("filled_cache")
@@ -73,6 +74,85 @@ def test_missing_key_is_reported(
         1,
         "FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras\n",
     )
+
+
+QUESTION_FOR_ANOTHER_DOCUMENT = {
+    "case_id": "exercise-refund",
+    "query": "Hur mycket får jag för träning?",
+    "document_id": "DOC-002",
+    "document_position": 0,
+}
+
+
+@pytest.fixture
+def eval_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "eval.json"
+    monkeypatch.setattr(check_leaks, "EVAL_FILE", path)
+    return path
+
+
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (None, "No such file or directory"),
+        (b"{inte json", "line 1 column 2"),
+        (b"\xff{}", "can't decode byte 0xff"),
+        (b"[" * 200_000 + b"]" * 200_000, "while decoding a JSON array"),
+        (b"9" * 4301, "4300 digits"),
+        (b"[]", "toppnivån måste vara ett objekt\n"),
+        (
+            json.dumps({"cases": [QUESTION_FOR_ANOTHER_DOCUMENT]}).encode(),
+            (
+                "cases[0] (exercise-refund): "
+                "dokumentet på position 0 är DOC-001, inte DOC-002\n"
+            ),
+        ),
+        (
+            json.dumps(
+                {"cases": [QUESTION_FOR_ANOTHER_DOCUMENT | {"document_id": "\ud800"}]},
+            ).encode(),
+            "dokumentet på position 0 är DOC-001, inte \\ud800\n",
+        ),
+        (
+            json.dumps(
+                {"cases": [QUESTION_FOR_ANOTHER_DOCUMENT | {"query": "\ud800"}]},
+            ).encode(),
+            "fältet 'query' går inte att skriva som UTF-8\n",
+        ),
+    ],
+    ids=[
+        "missing",
+        "not-json",
+        "not-utf-8",
+        "too-many-nested-lists",
+        "too-many-digits",
+        "wrong-type",
+        "wrong-id-for-the-position",
+        "id-that-is-not-utf-8",
+        "query-that-is-not-utf-8",
+    ],
+)
+def test_unreadable_questions_stop_the_check_before_any_request(
+    openai: FakeOpenAI,
+    eval_file: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: bytes | None,
+    error: str,
+) -> None:
+    if content is not None:
+        eval_file.write_bytes(content)
+
+    with pytest.raises(SystemExit) as exit_info:
+        check_leaks.main()
+
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert captured.out.startswith(UNREADABLE_QUESTIONS)
+    assert error in captured.out
+    assert captured.out.count("\n") == 1
+    assert captured.err == ""
+    assert openai.requests == []
 
 
 @pytest.mark.parametrize(
@@ -189,7 +269,16 @@ def test_a_marker_in_another_document_does_not_count(
         other.text += f" {marker}"
         return documents
 
+    real_cases = models.load_eval_cases
+
+    def load_cases(data: dict[str, Any], documents: list[Document]) -> list[EvalCase]:
+        for case in data["cases"]:
+            if case["document_position"] == other_position:
+                case["document_id"] = other_id
+        return real_cases(data, documents)
+
     monkeypatch.setattr(models, "load_documents", load)
+    monkeypatch.setattr(models, "load_eval_cases", load_cases)
     run_script("main.py", str(DATA_FILE), "embed")
 
     result = run_script("check_leaks.py")

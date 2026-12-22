@@ -48,7 +48,7 @@ mutants=(
     "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
     "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
-    "key-stripped-for-leak-check-queries|$C|for doc in documents], api_key)|for doc in documents], api_key.strip())"
+    "key-stripped-for-leak-check-queries|$C|embed_texts(queries, api_key)|embed_texts(queries, api_key.strip())"
     "main-cache-in-working-directory|$M|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "semantic-cache-in-working-directory|$M|load_cache(CACHE_PATH)|load_cache(Path(\".cache/embeddings.json\"))"
@@ -103,6 +103,9 @@ mutants=(
         sys.exit(0)"
     "leak-check-missing-vectors-exits-zero|$C|        write_line(f\"FEL {error}\")
         sys.exit(1)|        write_line(f\"FEL {error}\")
+        sys.exit(0)"
+    "leak-check-unreadable-questions-exits-zero|$C|kunde inte läsas: {reason}\")
+        sys.exit(1)|kunde inte läsas: {reason}\")
         sys.exit(0)"
     "leak-check-findings-exit-zero|$C|    if any_error:
         sys.exit(1)|    if any_error:

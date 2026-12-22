@@ -172,6 +172,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Konsekvens:** `check_leaks.py` kräver nu `OPENAI_API_KEY` och gör ett API-anrop för de 30 titlarna. Saknas nyckeln eller misslyckas anropet blir det FEL och exit 1, inte en tyst överhoppad kontroll.
 
+**Senare:** sedan 2026-12-22 ställer kontrollen frågorna i `data/eval.json` i stället för titlarna, se "Läckagetestet ställer egna frågor" nedan.
+
 ## 2026-12-19: Filargumentet öppnas med `Path.open`
 
 **Beslut:** `load_json_file` i `main.py` öppnar filen med `Path(file_path).open(encoding="utf-8")`. Inga omvägar runt lint-regler: koden följer regeln, eller så stängs den av öppet i konfigurationen. Här följer koden PTH123.
@@ -288,6 +290,20 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Alternativ:** låta bara sökningen kontrollera de vektorer den slår upp. Valdes bort, eftersom `embed` då hade behållit en trasig vektor.
 
-**Avgränsning:** läckagetestet skickar fortfarande dokumentens titlar som frågor. De byts mot frågorna i `data/eval.json` när den filen finns.
+**Senare:** läckagetestet skickar frågorna i `data/eval.json` i stället för dokumentens titlar, se "Läckagetestet ställer egna frågor" nedan.
 
 **Kontroll:** `test_an_empty_cache_stops_a_search_before_any_request`, `test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs` och `test_an_unusable_vector_of_a_hidden_chunk_changes_nothing` i `tests/test_cli.py`. `test_an_unusable_vector_is_rejected_from_the_cache_and_from_openai` i `tests/test_embeddings.py` prövar samma värden på båda ställena. Mutanterna `semantic-missing-vectors-exits-zero` och `leak-check-missing-vectors-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
+
+## 2026-12-22: Läckagetestet ställer egna frågor
+
+**Beslut:** `check_leaks.py` skickar de 30 frågorna i `data/eval.json` till OpenAI i stället för dokumentens titlar. Varje fall har `case_id`, `query`, `document_id` och `document_position`, och det finns ett fall per dokument. `load_eval_cases` i `models.py` kontrollerar filen. Går den inte att läsa som JSON i UTF-8, eller är ett fall ogiltigt, skrivs `FEL frågorna i data/eval.json kunde inte läsas: <fel>` och skriptet avslutas med exit 1 före varje anrop till OpenAI. En `query` som inte går att skriva som UTF-8, som JSON-escapen `"\ud800"`, är ogiltig, eftersom den inte går att skicka. Citerar felet ett sådant tecken skrivs det som `\ud800`.
+
+**Varför:** titlarna är innehåll. Varje körning skickade alla 30, också titeln på DOC-019, som är Restricted och som ingen användare får se. Titlar är dessutom dåliga frågor för mätningen av hämtningen, eftersom ingen användare frågar med dokumentets egen rubrik.
+
+**Vad en fråga får innehålla:** ingen titel och inget utdrag ur ett dokument. Ett utdrag är tre ord i rad som också står i rad i ett dokuments titel eller text. Ett ord är en följd av bokstäver och siffror, utan hänsyn till versaler. Allt annat skiljer ord åt, också understreck, så kursiv stil i Markdown döljer inte en titel. Texten normaliseras till NFC först, så att ett ö räknas lika skrivet med ett eller två tecken. Gränsen tre ord har vi valt själva. Med gränsen två ord hade 17 av de 30 frågorna underkänts.
+
+**Facit pekar på id och position:** DOC-012 finns på position 11 och 28 med olika behörigheter, så id:t ensamt säger inte vilket dokument som avses. `load_eval_cases` kräver att dokumentet på positionen har det id som fallet anger. Flyttas ett dokument i `data/documents.json` stannar läckagetestet i stället för att använda fel facit. Undantaget är om de två DOC-012 byter plats med varandra. Det ser inte `load_eval_cases`, eftersom id:t är detsamma på båda positionerna.
+
+**Alternativ:** en egen modul för fallen. Valdes bort, eftersom den hade blivit ett nytt lager i kontraktet och `models.py` redan läser in den andra datafilen på samma sätt.
+
+**Kontroll:** `tests/test_eval_data.py` prövar den incheckade filen: varje dokument har ett fall, varje användare har minst ett fall med ett dokument som hen får se och ett som hen inte får se, och ingen fråga lånar en titel eller ett utdrag. `test_rejects_invalid_eval_cases` i `tests/test_models.py` har ett fall per regel. `test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was` i `tests/test_cli.py` jämför det som skickas med frågorna i filen. Mutanten `leak-check-unreadable-questions-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.

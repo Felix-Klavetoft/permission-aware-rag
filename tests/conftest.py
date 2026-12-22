@@ -18,6 +18,7 @@ from permission_aware_rag.console import write_line
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "documents.json"
+EVAL_FILE = ROOT / "data" / "eval.json"
 KEY_PREFIX = "sk-proj-"
 API_KEY = KEY_PREFIX + "QQQQqqqqXXXXxxxxZZZZzzzzWWWWwwww" * 5
 DOTENV_KEY = KEY_PREFIX + "JJJJjjjjVVVVvvvvKKKKkkkkYYYYyyyy" * 5
@@ -211,3 +212,7 @@ def filled_cache(
 
 def load_data() -> dict[str, Any]:
     return json.loads(DATA_FILE.read_text(encoding="utf-8"))
+
+
+def load_eval_data() -> dict[str, Any]:
+    return json.loads(EVAL_FILE.read_text(encoding="utf-8"))

@@ -1,0 +1,184 @@
+{
+  "cases": [
+    {
+      "case_id": "exercise-refund",
+      "query": "Hur mycket kan jag få tillbaka för gymkort och annan träning?",
+      "document_id": "DOC-001",
+      "document_position": 0
+    },
+    {
+      "case_id": "equal-pay",
+      "query": "Tjänar kvinnor och män lika mycket för samma jobb hos oss?",
+      "document_id": "DOC-002",
+      "document_position": 1
+    },
+    {
+      "case_id": "summer-leave-request",
+      "query": "När måste jag säga till om vilka veckor jag vill vara ledig i sommar?",
+      "document_id": "DOC-003",
+      "document_position": 2
+    },
+    {
+      "case_id": "back-after-sick-leave",
+      "query": "Hur många får stöd för att komma tillbaka efter en längre sjukskrivning?",
+      "document_id": "DOC-004",
+      "document_position": 3
+    },
+    {
+      "case_id": "hiring-steps",
+      "query": "Hur går det till när vi söker och väljer ut en ny kollega?",
+      "document_id": "DOC-005",
+      "document_position": 4
+    },
+    {
+      "case_id": "fuel-spending",
+      "query": "Vad räknar bolaget med att lägga på bränsle nästa år?",
+      "document_id": "DOC-006",
+      "document_position": 5
+    },
+    {
+      "case_id": "summer-result",
+      "query": "Gick bolaget bättre i somras än sommaren före?",
+      "document_id": "DOC-007",
+      "document_position": 6
+    },
+    {
+      "case_id": "late-travel-expenses",
+      "query": "Vad händer om jag redovisar mina utlägg från en tjänsteresa för sent?",
+      "document_id": "DOC-008",
+      "document_position": 7
+    },
+    {
+      "case_id": "late-carrier",
+      "query": "Vad kan vi kräva av åkeriet vi anlitar om lastbilarna ofta är försenade?",
+      "document_id": "DOC-009",
+      "document_position": 8
+    },
+    {
+      "case_id": "payment-approval",
+      "query": "Vem måste säga ja innan pengar skickas till en leverantör?",
+      "document_id": "DOC-010",
+      "document_position": 9
+    },
+    {
+      "case_id": "private-memory-stick",
+      "query": "Får jag koppla in min egen minnessticka i jobbdatorn?",
+      "document_id": "DOC-011",
+      "document_position": 10
+    },
+    {
+      "case_id": "network-zones",
+      "query": "Hur är företagets nätverk uppdelat och vad släpps igenom mellan delarna?",
+      "document_id": "DOC-012",
+      "document_position": 11
+    },
+    {
+      "case_id": "password-change",
+      "query": "Hur ofta måste jag byta lösenord?",
+      "document_id": "DOC-013",
+      "document_position": 12
+    },
+    {
+      "case_id": "scam-email",
+      "query": "Har någon hos oss blivit lurad av ett bluffmejl?",
+      "document_id": "DOC-014",
+      "document_position": 13
+    },
+    {
+      "case_id": "emergency-login",
+      "query": "Hur kommer vi in i systemen om den vanliga inloggningen har slutat fungera?",
+      "document_id": "DOC-015",
+      "document_position": 14
+    },
+    {
+      "case_id": "long-term-priorities",
+      "query": "Vilka områden ska bolaget satsa på de kommande åren?",
+      "document_id": "DOC-016",
+      "document_position": 15
+    },
+    {
+      "case_id": "board-decisions",
+      "query": "Vad bestämde styrelsen senast den träffades?",
+      "document_id": "DOC-017",
+      "document_position": 16
+    },
+    {
+      "case_id": "department-sizes",
+      "query": "Hur många jobbar på de olika avdelningarna?",
+      "document_id": "DOC-018",
+      "document_position": 17
+    },
+    {
+      "case_id": "takeover-price",
+      "query": "Vad är ett rimligt pris för att köpa upp ett mindre åkeri?",
+      "document_id": "DOC-019",
+      "document_position": 18
+    },
+    {
+      "case_id": "discount-limit",
+      "query": "Hur stor rabatt kan en säljare lova en kund på egen hand?",
+      "document_id": "DOC-020",
+      "document_position": 19
+    },
+    {
+      "case_id": "next-morning-delivery",
+      "query": "Hur sent på dagen kan jag lämna ett paket som måste fram i morgon bitti?",
+      "document_id": "DOC-021",
+      "document_position": 20
+    },
+    {
+      "case_id": "customer-contact-data",
+      "query": "Vad sparar vi om personerna vi har kontakt med hos våra kunder?",
+      "document_id": "DOC-022",
+      "document_position": 21
+    },
+    {
+      "case_id": "customer-visits",
+      "query": "Hur många kunder ska varje säljare träffa före årsskiftet?",
+      "document_id": "DOC-023",
+      "document_position": 22
+    },
+    {
+      "case_id": "quote-contents",
+      "query": "Vad ska stå med när jag skickar ett prisförslag till en kund?",
+      "document_id": "DOC-024",
+      "document_position": 23
+    },
+    {
+      "case_id": "fewer-injuries",
+      "query": "Vad gör vi för att färre ska göra sig illa på jobbet?",
+      "document_id": "DOC-025",
+      "document_position": 24
+    },
+    {
+      "case_id": "misconduct",
+      "query": "Hur ska en chef gå till väga när någon missköter sig?",
+      "document_id": "DOC-026",
+      "document_position": 25
+    },
+    {
+      "case_id": "past-salaries",
+      "query": "Vad tjänade folk här för några år sedan?",
+      "document_id": "DOC-027",
+      "document_position": 26
+    },
+    {
+      "case_id": "restore-lost-files",
+      "query": "Hur långt tillbaka i tiden går det att återskapa en fil som försvunnit?",
+      "document_id": "DOC-028",
+      "document_position": 27
+    },
+    {
+      "case_id": "proposed-network-changes",
+      "query": "Vilka ändringar i nätverket väntar på att bli godkända?",
+      "document_id": "DOC-012",
+      "document_position": 28
+    },
+    {
+      "case_id": "holiday-offer",
+      "query": "Har vi något erbjudande till mindre firmor inför julen?",
+      "document_id": "DOC-030",
+      "document_position": 29
+    }
+  ]
+}

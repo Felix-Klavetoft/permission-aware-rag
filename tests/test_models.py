@@ -1,8 +1,14 @@
+import re
 from typing import Any
 
 import pytest
 
-from permission_aware_rag.models import Document, load_documents
+from permission_aware_rag.models import (
+    Document,
+    EvalCase,
+    load_documents,
+    load_eval_cases,
+)
 
 
 def record(**overrides: object) -> dict[str, Any]:
@@ -19,6 +25,22 @@ def record(**overrides: object) -> dict[str, Any]:
     }
     base.update(overrides)
     return base
+
+
+def eval_record(**overrides: object) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "case_id": "network-zones",
+        "query": "Hur är nätverket uppdelat?",
+        "document_id": "DOC-012",
+        "document_position": 1,
+    }
+    base.update(overrides)
+    return base
+
+
+def documents_with_a_shared_id() -> list[Document]:
+    ids = ["DOC-001", "DOC-012", "DOC-012"]
+    return load_documents({"documents": [record(id=doc_id) for doc_id in ids]})
 
 
 def test_builds_documents_in_order() -> None:
@@ -107,3 +129,131 @@ def test_rejects_invalid_records(
 ) -> None:
     with pytest.raises(error, match=message):
         load_documents(data)
+
+
+def test_builds_eval_cases_in_order_for_two_documents_with_the_same_id() -> None:
+    changes = eval_record(
+        case_id="network-changes", query="Vad ska ändras?", document_position=2,
+    )
+
+    cases = load_eval_cases(
+        {"cases": [changes, eval_record()]}, documents_with_a_shared_id(),
+    )
+
+    assert cases == [
+        EvalCase(
+            case_id="network-changes",
+            query="Vad ska ändras?",
+            document_id="DOC-012",
+            document_position=2,
+        ),
+        EvalCase(
+            case_id="network-zones",
+            query="Hur är nätverket uppdelat?",
+            document_id="DOC-012",
+            document_position=1,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data", "error", "message"),
+    [
+        ([], TypeError, "toppnivån måste vara ett objekt"),
+        ({}, ValueError, "'cases' saknas"),
+        ({"cases": {}}, TypeError, "'cases' måste vara en lista"),
+        ({"cases": []}, ValueError, "'cases' måste innehålla minst ett fall"),
+        ({"cases": ["x"]}, TypeError, "cases[0]: posten måste vara ett objekt"),
+        (
+            {"cases": [eval_record(), eval_record(case_id=None)]},
+            ValueError,
+            "cases[1]: fältet 'case_id' saknas",
+        ),
+        (
+            {"cases": [eval_record(case_id="")]},
+            ValueError,
+            "cases[0]: fältet 'case_id' saknas",
+        ),
+        (
+            {"cases": [eval_record(case_id=7)]},
+            TypeError,
+            "cases[0]: fältet 'case_id' måste vara en sträng",
+        ),
+        (
+            {"cases": [eval_record(query="")]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'query' saknas",
+        ),
+        (
+            {"cases": [eval_record(query=["x"])]},
+            TypeError,
+            "cases[0] (network-zones): fältet 'query' måste vara en sträng",
+        ),
+        (
+            {"cases": [eval_record(query="Vad är \ud800?")]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'query' går inte att skriva som UTF-8",
+        ),
+        (
+            {"cases": [eval_record(document_id="")]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'document_id' saknas",
+        ),
+        (
+            {"cases": [eval_record(document_id=12)]},
+            TypeError,
+            "cases[0] (network-zones): fältet 'document_id' måste vara en sträng",
+        ),
+        (
+            {"cases": [eval_record(document_position=None)]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'document_position' saknas",
+        ),
+        (
+            {"cases": [eval_record(document_position="1")]},
+            TypeError,
+            (
+                "cases[0] (network-zones): "
+                "fältet 'document_position' måste vara ett heltal"
+            ),
+        ),
+        (
+            {"cases": [eval_record(document_position=True)]},
+            TypeError,
+            (
+                "cases[0] (network-zones): "
+                "fältet 'document_position' måste vara ett heltal"
+            ),
+        ),
+        (
+            {"cases": [eval_record(), eval_record(document_position=2)]},
+            ValueError,
+            "cases[1] (network-zones): fältet 'case_id' måste vara unikt",
+        ),
+        (
+            {"cases": [eval_record(document_position=-1)]},
+            ValueError,
+            "cases[0] (network-zones): det finns inget dokument på position -1",
+        ),
+        (
+            {"cases": [eval_record(document_position=3)]},
+            ValueError,
+            "cases[0] (network-zones): det finns inget dokument på position 3",
+        ),
+        (
+            {"cases": [eval_record(document_position=0)]},
+            ValueError,
+            (
+                "cases[0] (network-zones): "
+                "dokumentet på position 0 är DOC-001, inte DOC-012"
+            ),
+        ),
+    ],
+)
+def test_rejects_invalid_eval_cases(
+    data: object,
+    error: type[Exception],
+    message: str,
+) -> None:
+    with pytest.raises(error, match=f"^{re.escape(message)}$"):
+        load_eval_cases(data, documents_with_a_shared_id())

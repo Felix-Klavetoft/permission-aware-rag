@@ -27,7 +27,33 @@ class Chunk:
     text: str
 
 
+@dataclass(slots=True, kw_only=True)
+class EvalCase:
+    case_id: str
+    query: str
+    document_id: str
+    document_position: int
+
+
 Record = Mapping[str, object]
+
+
+def _required_object(raw: object, what: str) -> Record:
+    if not isinstance(raw, Mapping):
+        msg = f"{what} måste vara ett objekt"
+        raise TypeError(msg)
+    return cast("Record", raw)
+
+
+def _required_list(record: Record, key: str) -> list[object]:
+    value = record.get(key)
+    if value is None:
+        msg = f"'{key}' saknas"
+        raise ValueError(msg)
+    if not isinstance(value, list):
+        msg = f"'{key}' måste vara en lista"
+        raise TypeError(msg)
+    return cast("list[object]", value)
 
 
 def _required_str(record: Record, key: str, where: str) -> str:
@@ -37,6 +63,17 @@ def _required_str(record: Record, key: str, where: str) -> str:
         raise ValueError(msg)
     if not isinstance(value, str):
         msg = f"{where}: fältet '{key}' måste vara en sträng"
+        raise TypeError(msg)
+    return value
+
+
+def _required_int(record: Record, key: str, where: str) -> int:
+    value = record.get(key)
+    if value is None:
+        msg = f"{where}: fältet '{key}' saknas"
+        raise ValueError(msg)
+    if not isinstance(value, int) or isinstance(value, bool):
+        msg = f"{where}: fältet '{key}' måste vara ett heltal"
         raise TypeError(msg)
     return value
 
@@ -53,10 +90,7 @@ def _optional_str(record: Record, key: str, where: str) -> str | None:
 
 def _document_from_record(raw: object, position: int) -> Document:
     where = f"documents[{position}]"
-    if not isinstance(raw, Mapping):
-        msg = f"{where}: posten måste vara ett objekt"
-        raise TypeError(msg)
-    record = cast("Record", raw)
+    record = _required_object(raw, f"{where}: posten")
 
     doc_id = _required_str(record, "id", where)
     where = f"{where} ({doc_id})"
@@ -68,13 +102,7 @@ def _document_from_record(raw: object, position: int) -> Document:
         msg = f"{where}: fältet 'allowed_groups' måste vara en lista med strängar"
         raise TypeError(msg)
 
-    size_kb = record.get("size_kb")
-    if size_kb is None:
-        msg = f"{where}: fältet 'size_kb' saknas"
-        raise ValueError(msg)
-    if not isinstance(size_kb, int) or isinstance(size_kb, bool):
-        msg = f"{where}: fältet 'size_kb' måste vara ett heltal"
-        raise TypeError(msg)
+    size_kb = _required_int(record, "size_kb", where)
 
     return Document(
         id=doc_id,
@@ -90,14 +118,61 @@ def _document_from_record(raw: object, position: int) -> Document:
 
 
 def load_documents(data: Mapping[str, Any]) -> list[Document]:
-    records = data.get("documents")
-    if records is None:
-        msg = "'documents' saknas"
-        raise ValueError(msg)
-    if not isinstance(records, list):
-        msg = "'documents' måste vara en lista"
-        raise TypeError(msg)
     return [
         _document_from_record(record, position)
-        for position, record in enumerate(cast("list[object]", records))
+        for position, record in enumerate(_required_list(data, "documents"))
     ]
+
+
+def _eval_case_from_record(
+    raw: object, number: int, documents: list[Document],
+) -> EvalCase:
+    where = f"cases[{number}]"
+    record = _required_object(raw, f"{where}: posten")
+
+    case_id = _required_str(record, "case_id", where)
+    where = f"{where} ({case_id})"
+
+    query = _required_str(record, "query", where)
+    try:
+        query.encode()
+    except UnicodeEncodeError:
+        msg = f"{where}: fältet 'query' går inte att skriva som UTF-8"
+        raise ValueError(msg) from None
+    document_id = _required_str(record, "document_id", where)
+    position = _required_int(record, "document_position", where)
+    if not 0 <= position < len(documents):
+        msg = f"{where}: det finns inget dokument på position {position}"
+        raise ValueError(msg)
+    found_id = documents[position].id
+    if found_id != document_id:
+        msg = (
+            f"{where}: dokumentet på position {position} är {found_id}, "
+            f"inte {document_id}"
+        )
+        raise ValueError(msg)
+
+    return EvalCase(
+        case_id=case_id,
+        query=query,
+        document_id=document_id,
+        document_position=position,
+    )
+
+
+def load_eval_cases(data: object, documents: list[Document]) -> list[EvalCase]:
+    records = _required_list(_required_object(data, "toppnivån"), "cases")
+    if not records:
+        msg = "'cases' måste innehålla minst ett fall"
+        raise ValueError(msg)
+
+    cases: list[EvalCase] = []
+    case_ids: set[str] = set()
+    for number, record in enumerate(records):
+        case = _eval_case_from_record(record, number, documents)
+        if case.case_id in case_ids:
+            msg = f"cases[{number}] ({case.case_id}): fältet 'case_id' måste vara unikt"
+            raise ValueError(msg)
+        case_ids.add(case.case_id)
+        cases.append(case)
+    return cases
