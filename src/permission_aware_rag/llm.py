@@ -1,6 +1,8 @@
+import gzip
 import re
 import sys
 import time
+import zlib
 from dataclasses import dataclass
 from http import HTTPStatus
 lazy from collections.abc import Sequence
@@ -70,11 +72,23 @@ def _reject_unexpected_status(response: httpx.Response) -> None:
         raise _wrong_shape(response)
 
 
+def _unpack(body: bytes, encoding: str) -> bytes | None:
+    if encoding in ("", "identity"):
+        return body
+    if encoding != "gzip" or not body:
+        return None
+    try:
+        return gzip.decompress(body)
+    except (EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+
+
 def _read_body(response: httpx.Response) -> bytes | None:
     try:
-        return response.read()
+        body = b"".join(response.iter_raw())
     except httpx.RequestError:
         return None
+    return _unpack(body, response.headers.get("content-encoding", "").lower())
 
 
 def _spend_limit_reached(response: httpx.Response, body: bytes | None) -> bool:
@@ -128,6 +142,7 @@ def create_message(system: str, parts: Sequence[str], api_key: str) -> LLMResult
         msg = "nyckeln är tom eller har otillåtna tecken"
         raise LLMError(msg)
     headers = {
+        "Accept-Encoding": "gzip",
         "Authorization": f"Bearer {api_key}",
         "anthropic-version": ANTHROPIC_VERSION,
     }

@@ -1,3 +1,4 @@
+import gzip
 import json
 import logging
 from dataclasses import dataclass, field
@@ -37,6 +38,11 @@ class FakeAnthropic:
         answer = self.answers.pop(0) if self.answers else answered()
         if isinstance(answer, Exception):
             raise answer
+        if answer.is_stream_consumed:
+            body = httpx.ByteStream(answer.content)
+            return httpx.Response(
+                answer.status_code, headers=answer.headers, stream=body,
+            )
         return answer
 
 
@@ -109,10 +115,26 @@ def cut_off(status: int, **headers: str) -> httpx.Response:
     return httpx.Response(status, headers=hyphenated(headers), stream=CutOffBody())
 
 
-def not_the_gzip_it_says(status: int, **headers: str) -> httpx.Response:
-    names = hyphenated(headers) | {"content-encoding": "gzip"}
-    body = httpx.ByteStream(SECRETS.encode())
-    return httpx.Response(status, headers=names, stream=body)
+def encoded(
+    status: int, body: bytes, encoding: str = "gzip", **headers: str,
+) -> httpx.Response:
+    names = hyphenated(headers) | {"content-encoding": encoding}
+    return httpx.Response(status, headers=names, stream=httpx.ByteStream(body))
+
+
+PLAIN = json.dumps(message()).encode()
+GZIPPED = gzip.compress(PLAIN)
+SPENT_BODY = failed(429, "enforced_spend_limit_reached").content
+BROKEN_GZIP = [
+    SECRETS.encode(),
+    b"",
+    GZIPPED[:5],
+    GZIPPED[:10] + SECRETS.encode(),
+    GZIPPED[: len(GZIPPED) // 2],
+    GZIPPED[:-8],
+    GZIPPED[:-1],
+    GZIPPED[:-8] + bytes(8),
+]
 
 
 def ask() -> LLMResult:
@@ -151,6 +173,7 @@ def test_sends_the_instructions_apart_from_the_question_and_the_chunk(
 
     assert_sent_unchanged(anthropic.requests, 1)
     assert anthropic.requests[0].extensions["timeout"]["read"] == 120
+    assert anthropic.requests[0].headers["accept-encoding"] == "gzip"
 
 
 def test_returns_the_text_the_stop_reason_and_the_tokens(
@@ -164,6 +187,20 @@ def test_returns_the_text_the_stop_reason_and_the_tokens(
     assert ask() == LLMResult(
         text="25 dagar", stop_reason="end_turn", input_tokens=11, output_tokens=7,
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "encoding"),
+    [(GZIPPED, "gzip"), (GZIPPED, "GZIP"), (PLAIN, "identity"), (PLAIN, "")],
+)
+def test_a_whole_body_is_read_in_the_encoding_it_has(
+    anthropic: FakeAnthropic, body: bytes, encoding: str,
+) -> None:
+    anthropic.answers.append(encoded(200, body, encoding))
+
+    assert ask().text == "svar"
+
+    assert_sent_unchanged(anthropic.requests, 1)
 
 
 @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal", "a_new_reason"])
@@ -206,10 +243,15 @@ def test_an_answer_that_stopped_early_keeps_its_stop_reason(
         (cut_off(429, x_should_retry="false"), f"status 429, {NO_RETRY}"),
         (cut_off(500, x_should_retry="false"), f"status 500, {NO_RETRY}"),
         (cut_off(200, x_should_retry="false"), f"transportfel, {NO_RETRY}"),
-        (
-            not_the_gzip_it_says(500, x_should_retry="false"),
-            f"status 500, {NO_RETRY}",
-        ),
+        *[
+            (encoded(200, body, x_should_retry="false"), f"transportfel, {NO_RETRY}")
+            for body in BROKEN_GZIP
+        ],
+        *[
+            (encoded(500, body, x_should_retry="false"), f"status 500, {NO_RETRY}")
+            for body in BROKEN_GZIP
+        ],
+        (encoded(429, gzip.compress(SPENT_BODY)), f"status 429, {SPENT}"),
         (httpx.Response(400, text=NESTED), "status 400"),
         (httpx.Response(200, text=SECRETS), WRONG_SHAPE),
         (httpx.Response(200, text=NESTED), WRONG_SHAPE),
@@ -270,7 +312,8 @@ def test_a_permanent_failure_fails_at_once_with_only_a_fixed_text(
         (httpx.ReadTimeout(SECRETS), "transportfel"),
         (httpx.RemoteProtocolError(SECRETS), "transportfel"),
         (cut_off(200), "transportfel"),
-        (not_the_gzip_it_says(200), "transportfel"),
+        *[(encoded(200, body), "transportfel") for body in BROKEN_GZIP],
+        (encoded(200, PLAIN, "br"), "transportfel"),
         (cut_off(409, x_should_retry="true"), "status 409"),
         (cut_off(429), "status 429"),
         (cut_off(500), "status 500"),
@@ -334,11 +377,17 @@ def test_retry_after_sets_the_wait_within_the_three_attempts(
     assert anthropic.sleeps == [30, 0.5]
 
 
-@pytest.mark.parametrize("status", [200, 429, 500])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *[cut_off(status, retry_after="30") for status in (200, 429, 500)],
+        encoded(200, GZIPPED[:-8], retry_after="30"),
+    ],
+)
 def test_retry_after_is_followed_when_the_body_is_cut_off(
-    anthropic: FakeAnthropic, status: int,
+    anthropic: FakeAnthropic, answer: httpx.Response,
 ) -> None:
-    anthropic.answers.extend([cut_off(status, retry_after="30"), answered()])
+    anthropic.answers.extend([answer, answered()])
 
     ask()
 

@@ -151,8 +151,8 @@ mutants=(
     "transient-429-with-a-hidden-code-fails|$E|code in PERMANENT_429_CODES:|(code in PERMANENT_429_CODES or code == HIDDEN_CODE):"
     "llm-key-in-retry-line|$L|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
     "llm-key-in-give-up|$L|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
-    "llm-body-in-failure|$L|    failure = f\"status {response.status_code}\"|    failure = f\"status {response.status_code} {response.text}\""
-    "llm-body-in-wrong-shape|$L|svaret hade fel form\"|svaret hade fel form {response.text}\""
+    "llm-body-in-failure|$L|    failure = f\"status {response.status_code}\"|    failure = f\"status {response.status_code} {body}\""
+    "llm-body-in-wrong-shape|$L|raise _wrong_shape(response) from None|raise LLMError(f\"{_wrong_shape(response)} {body}\") from None"
     "llm-transport-error-shown|$L|        except httpx.RequestError:
             last_failure = \"transportfel\"|        except httpx.RequestError as error:
             last_failure = str(error)"
