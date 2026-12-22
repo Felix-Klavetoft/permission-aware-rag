@@ -106,8 +106,10 @@ mutants=(
     "leak-check-ignores-a-failing-user|$C|            any_error = True
 |            any_error = False
 "
+    "leak-check-ignores-missing-markers|$C|        any_error = True
+        write_line(f\"FEL mark|        write_line(f\"FEL mark"
     "leak-check-ignores-unknown-verified-users|$C|        any_error = True
-        write_line|        write_line"
+        write_line(f\"FEL facit|        write_line(f\"FEL facit"
     "transient-429-with-a-hidden-code-fails|$E|code in PERMANENT_429_CODES:|(code in PERMANENT_429_CODES or code == HIDDEN_CODE):"
     "package-entry-exits-one|$P|    write_line(\"Hello from permission-aware-rag!\")|    write_line(\"Hello from permission-aware-rag!\")
     return 1"

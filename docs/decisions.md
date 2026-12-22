@@ -71,6 +71,8 @@
 
 **Verifierat larm:** Med `max_length=599` larmar kontrollen för 60 chunkar (30 dokument × 2 fulla chunkar på 600 tecken; den sista chunken är 324–511 tecken), vilket stämmer med förutsägelsen.
 
+**Senare:** sedan 2026-12-22 kontrollerar `check_leaks.py` markörerna i stället för rapporten, se "Markörkontrollen ligger i läckagetestet" nedan.
+
 **Flytt:** `chunking.py` ligger sedan 2026-12-19 i `src/permission_aware_rag/`, se "Lagren ligger i paketet och kontrolleras av import-linter" nedan.
 
 ## 2026-12-02: Behörighet och sökning i chunkar
@@ -251,3 +253,15 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Synliga dokument räknas från rådata:** `visible_documents` i `report.py` använder inte `visible_chunks` i `retrieval.py`. Rapporten ska kunna räkna synliga dokument även när dokumenten inte går att chunka.
 
 **Kontroll:** `scripts/equivalence.sh <bas> <head>` jämförde flytten med koden före den. Rapporttesterna i `tests/test_cli.py` kör rapporten genom `main.py` och är oförändrade.
+
+## 2026-12-22: Markörkontrollen ligger i läckagetestet
+
+**Beslut:** `missing_markers` i `check_leaks.py` kräver att varje dokument har sin markör `NV-{position+1:02d}` i någon av sina egna chunkar. Saknas en markör skrivs `FEL markör saknas: <markör> i <id> (position <p>)` och skriptet avslutas med exit 1. Rapporten har inte längre avsnittet "Markör saknas".
+
+**Varför:** markörerna finns bara i testdatan, så rapporten hade larmat för varje riktigt dokument. Läckagetestet behöver dem däremot: `found_markers` hittar ett läckt dokument på dess markör. DOC-019 och DOC-027 får ingen användare se, så ingen rad per användare visar att deras markör är borta.
+
+**Varför hela chunk-id:t jämförs:** `load_documents` godtar vilken icke-tom sträng som helst som id. Heter dokumentet på position 26 `DOC-019-p18-extra` börjar dess chunk-id:n med `DOC-019-p18-`, precis som chunk-id:na i DOC-019 på position 18. En jämförelse av bara början godtar då en markör från fel dokument.
+
+**Beteendeändring:** en markör som saknas ger exit 1 i `check_leaks.py`, också när alla användare får OK. Rapporten skriver inte ut något om markörer, och dess exit-kod är densamma.
+
+**Kontroll:** `test_a_missing_marker_alone_fails_the_check` i `tests/test_check_leaks.py` tar bort markören i DOC-019 och byter plats på två markörer som samma användare ser. `test_a_marker_in_another_document_does_not_count` flyttar en markör till ett dokument med ett annat id, med ett id som börjar som chunk-id:na i DOC-019 och med samma id på en annan position. Mutanten `leak-check-ignores-missing-markers` i `scripts/lock_mutants.sh` låser exit-koden.

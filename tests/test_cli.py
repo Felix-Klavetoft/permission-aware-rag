@@ -76,9 +76,6 @@ Antal chunkar: 1
 ### Chunk längre än 600 tecken
 - Inga
 
-### Markör saknas
-- Inga
-
 ## Synliga dokument per användare
 - per.vall: 1
 - gäst: 0"""
@@ -103,7 +100,7 @@ def clean_data() -> dict[str, Any]:
                 "allowed_groups": ["it"],
                 "last_modified": "2026-01-02",
                 "size_kb": 1,
-                "text": "NV-01 servrar",
+                "text": "servrar",
             },
         ],
     }
@@ -207,7 +204,7 @@ def test_report_flags_each_kind_of_issue(
     )
 
 
-def test_report_counts_chunk_issues(
+def test_report_counts_chunks(
     run_script: ScriptRunner,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -218,7 +215,6 @@ def test_report_counts_chunk_issues(
 
     result = run_script("main.py", write_data(tmp_path, data))
 
-    assert "### Markör saknas\n- DOC-001 (position 0): NV-01" in result.out
     assert "Antal chunkar: 2" in result.out
 
 

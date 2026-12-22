@@ -122,6 +122,81 @@ def test_a_verified_user_missing_from_the_data_fails_the_check(
     )
 
 
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    ("markers", "missing"),
+    [
+        ({18: "NV-00"}, "NV-19 i DOC-019 (position 18)"),
+        (
+            {0: "NV-03", 2: "NV-01"},
+            "NV-01 i DOC-001 (position 0), NV-03 i DOC-003 (position 2)",
+        ),
+    ],
+    ids=["in-a-document-no-user-sees", "swapped-between-two-documents"],
+)
+def test_a_missing_marker_alone_fails_the_check(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    markers: dict[int, str],
+    missing: str,
+) -> None:
+    real = models.load_documents
+
+    def load(data: dict[str, Any]) -> list[Document]:
+        documents = real(data)
+        for position, marker in markers.items():
+            doc = documents[position]
+            doc.text = doc.text.replace(f"NV-{position + 1:02d}", marker)
+        return documents
+
+    monkeypatch.setattr(models, "load_documents", load)
+
+    result = run_script("check_leaks.py")
+
+    assert result.code == 1
+    *users, last = result.out.splitlines()
+    assert last == f"FEL markör saknas: {missing}"
+    assert len(users) == 7
+    assert all(line.startswith("OK  ") for line in users)
+
+
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    ("move", "other_id", "missing"),
+    [
+        ((18, 26), "DOC-027", "NV-19 i DOC-019 (position 18)"),
+        ((18, 26), "DOC-019-p18-extra", "NV-19 i DOC-019 (position 18)"),
+        ((11, 28), "DOC-012", "NV-12 i DOC-012 (position 11)"),
+    ],
+    ids=["another-id", "an-id-that-starts-like-a-chunk-id", "the-same-id"],
+)
+def test_a_marker_in_another_document_does_not_count(
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    move: tuple[int, int],
+    other_id: str,
+    missing: str,
+) -> None:
+    real = models.load_documents
+    position, other_position = move
+    marker = f"NV-{position + 1:02d}"
+
+    def load(data: dict[str, Any]) -> list[Document]:
+        documents = real(data)
+        doc, other = documents[position], documents[other_position]
+        doc.text = doc.text.replace(marker, "")
+        other.id = other_id
+        other.text += f" {marker}"
+        return documents
+
+    monkeypatch.setattr(models, "load_documents", load)
+
+    result = run_script("check_leaks.py")
+
+    assert result.code == 1
+    assert result.out.splitlines()[-1] == f"FEL markör saknas: {missing}"
+
+
 ANNA = ["alla-anstallda", "hr"]
 Inject = Callable[[pytest.MonkeyPatch], None]
 Hits = list[tuple[float, "Chunk"]]

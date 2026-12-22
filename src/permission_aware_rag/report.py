@@ -4,7 +4,7 @@ from typing import Any
 
 from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
 from permission_aware_rag.models import load_documents
-lazy from permission_aware_rag.models import Chunk, Document
+lazy from permission_aware_rag.models import Chunk
 
 RawDocument = Mapping[str, Any]
 Data = dict[str, Any]
@@ -126,8 +126,8 @@ def _is_iso_date(value: object) -> bool:
 
 
 def find_chunk_issues(
-    documents: list[Document], chunks: list[Chunk], max_length: int = CHUNK_SIZE,
-) -> tuple[list[str], list[tuple[str, int]], list[tuple[str, int, str]]]:
+    chunks: list[Chunk], max_length: int = CHUNK_SIZE,
+) -> tuple[list[str], list[tuple[str, int]]]:
     counts: dict[str, int] = {}
     for chunk in chunks:
         counts[chunk.chunk_id] = counts.get(chunk.chunk_id, 0) + 1
@@ -139,18 +139,7 @@ def find_chunk_issues(
         if len(chunk.text) > max_length
     ]
 
-    missing_markers: list[tuple[str, int, str]] = []
-    for position, doc in enumerate(documents):
-        marker = f"NV-{position + 1:02d}"
-        prefix = f"{doc.id}-p{position}-"
-        found = any(
-            chunk.chunk_id.startswith(prefix) and marker in chunk.text
-            for chunk in chunks
-        )
-        if not found:
-            missing_markers.append((doc.id, position, marker))
-
-    return duplicates, too_long, missing_markers
+    return duplicates, too_long
 
 
 def visible_documents(
@@ -262,7 +251,7 @@ def _chunk_lines(data: Data) -> list[str]:
         lines.append(f"- Dokumenten kunde inte chunkas: {error}")
         return lines
     chunks = chunk_all(loaded)
-    duplicates, too_long, missing_markers = find_chunk_issues(loaded, chunks)
+    duplicates, too_long = find_chunk_issues(chunks)
     lines.append(f"Antal chunkar: {len(chunks)}")
     lines.append("")
     lines.append("### Dubblerat chunk-id")
@@ -272,15 +261,6 @@ def _chunk_lines(data: Data) -> list[str]:
     if too_long:
         lines.extend(
             f"- {chunk_id}: {length} tecken" for chunk_id, length in too_long
-        )
-    else:
-        lines.append("- Inga")
-    lines.append("")
-    lines.append("### Markör saknas")
-    if missing_markers:
-        lines.extend(
-            f"- {doc_id} (position {position}): {marker}"
-            for doc_id, position, marker in missing_markers
         )
     else:
         lines.append("- Inga")

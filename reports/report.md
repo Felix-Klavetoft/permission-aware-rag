@@ -61,9 +61,6 @@ Antal chunkar: 90
 ### Chunk längre än 600 tecken
 - Inga
 
-### Markör saknas
-- Inga
-
 ## Synliga dokument per användare
 - anna.berg: 16
 - erik.sand: 16

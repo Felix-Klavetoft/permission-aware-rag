@@ -57,6 +57,19 @@ def expected_markers(documents: list[Document], user_groups: list[str]) -> set[s
     return expected
 
 
+def missing_markers(documents: list[Document], chunks: list[Chunk]) -> list[str]:
+    missing: list[str] = []
+    for position, doc in enumerate(documents):
+        marker = f"NV-{position + 1:02d}"
+        if not any(
+            chunk.chunk_id == f"{doc.id}-p{position}-c{chunk.index}"
+            and marker in chunk.text
+            for chunk in chunks
+        ):
+            missing.append(f"{marker} i {doc.id} (position {position})")
+    return missing
+
+
 def allowed_prefixes(documents: list[Document], user_groups: list[str]) -> set[str]:
     groups = set(user_groups)
     return {
@@ -182,6 +195,11 @@ def main() -> None:
     for user in data["users"]:
         if _check_user(user, documents, chunks, index, query_vectors):
             any_error = True
+
+    missing = missing_markers(documents, chunks)
+    if missing:
+        any_error = True
+        write_line(f"FEL markör saknas: {', '.join(missing)}")
 
     unknown = sorted(set(VERIFIED) - {user["username"] for user in data["users"]})
     if unknown:
