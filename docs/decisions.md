@@ -365,6 +365,8 @@ En kropp är trasig i tre fall:
 - Den är komprimerad med gzip, men går inte att packa upp till slutet med rätt kontrollsumma.
 - Den är kodad med något annat än gzip. Klienten ber bara om gzip.
 
+`Content-Encoding` är en lista enligt [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4), inte ett enda namn. Klienten delar upp den med httpx egen metod. Tomma poster och `identity` ändrar inget, `x-gzip` betyder `gzip`, och en kropp packas upp en gång för varje `gzip` i listan.
+
 Klienten packar upp gzip själv. httpx 0.29.0 ger inget fel när en gzip-ström är avkortad, utan lämnar tillbaka det som gick att packa upp. En avkortad kropp utan komprimering är trasig bara i det första fallet. Annars ger den `svaret hade fel form` vid status 2xx, eftersom den inte går att läsa som JSON, och försöks inte om.
 
 En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd. Den ger `svaret hade fel form`, även när kroppen ser ut som ett svar från modellen, och försöks aldrig om.
