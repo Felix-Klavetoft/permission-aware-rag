@@ -29,8 +29,10 @@ from tests.conftest import (
 MAIN = ["main.py", str(DATA_FILE)]
 EMBED = [*MAIN, "embed"]
 SEMANTIC = [*MAIN, "semantic", "--user", "per.vall", "--query", "a"]
+EVAL = [*MAIN, "eval"]
 CHECK_LEAKS = ["check_leaks.py"]
-API_COMMANDS = [EMBED, SEMANTIC, CHECK_LEAKS]
+API_COMMANDS = [EMBED, SEMANTIC, EVAL, CHECK_LEAKS]
+EVAL_QUESTIONS = [case["query"] for case in load_eval_data()["cases"]]
 SEEN_BY_PER_ONLY = "DOC-016-p15-c0"
 SEEN_BY_NOBODY = "DOC-019-p18-c0"
 CHUNKS_SEEN_BY_PER = 66
@@ -432,7 +434,7 @@ def test_an_unknown_user_exits_with_one_before_the_key_is_read(
     assert (result.code, result.out, result.err) == (1, "", "Okänd användare: okänd\n")
 
 
-@pytest.mark.parametrize("command", ["search", "embed", "semantic"])
+@pytest.mark.parametrize("command", ["search", "embed", "semantic", "eval"])
 def test_invalid_documents_exit_with_one(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
@@ -441,7 +443,8 @@ def test_invalid_documents_exit_with_one(
 ) -> None:
     data = clean_data()
     data["documents"][0]["size_kb"] = "1"
-    arguments = [] if command == "embed" else ["--user", "per.vall", "--query", "a"]
+    needs_a_user = command in {"search", "semantic"}
+    arguments = ["--user", "per.vall", "--query", "a"] if needs_a_user else []
 
     result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
 
@@ -456,7 +459,8 @@ def test_invalid_documents_exit_with_one(
 @pytest.mark.usefixtures("no_dotenv")
 @pytest.mark.parametrize("empty_key", [False, True])
 @pytest.mark.parametrize(
-    "command", [["embed"], ["semantic", "--user", "per.vall", "--query", "a"]],
+    "command",
+    [["embed"], ["semantic", "--user", "per.vall", "--query", "a"], ["eval"]],
 )
 def test_api_commands_need_a_key_before_they_read_the_documents(
     run_script: ScriptRunner,
@@ -580,6 +584,7 @@ def test_semantic_ranks_only_what_the_user_may_see(run_script: ScriptRunner) -> 
     [
         (EMBED, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
         (SEMANTIC, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (EVAL, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
         (CHECK_LEAKS, f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
     ],
     indirect=["api_command"],
@@ -655,11 +660,8 @@ def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
 
 @pytest.mark.parametrize(
     ("command", "questions"),
-    [
-        (SEMANTIC, ["a"]),
-        (CHECK_LEAKS, [case["query"] for case in load_eval_data()["cases"]]),
-    ],
-    ids=["semantic", "check-leaks"],
+    [(SEMANTIC, ["a"]), (EVAL, EVAL_QUESTIONS), (CHECK_LEAKS, EVAL_QUESTIONS)],
+    ids=["semantic", "eval", "check-leaks"],
 )
 def test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was(
     filled_cache: Path,
@@ -679,8 +681,12 @@ def test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was(
 
 @pytest.mark.parametrize(
     ("command", "visible"),
-    [(SEMANTIC, CHUNKS_SEEN_BY_PER), (CHECK_LEAKS, CHUNKS_SEEN_BY_THE_FIRST_USER)],
-    ids=["semantic", "check-leaks"],
+    [
+        (SEMANTIC, CHUNKS_SEEN_BY_PER),
+        (EVAL, CHUNKS_SEEN_BY_THE_FIRST_USER),
+        (CHECK_LEAKS, CHUNKS_SEEN_BY_THE_FIRST_USER),
+    ],
+    ids=["semantic", "eval", "check-leaks"],
 )
 def test_an_empty_cache_stops_a_search_before_any_request(
     openai: FakeOpenAI,
@@ -700,7 +706,7 @@ def test_an_empty_cache_stops_a_search_before_any_request(
 
 @pytest.mark.parametrize("vector", UNUSABLE_VECTORS.values(), ids=UNUSABLE_VECTORS)
 @pytest.mark.parametrize(
-    "command", [SEMANTIC, CHECK_LEAKS], ids=["semantic", "check-leaks"],
+    "command", [SEMANTIC, EVAL, CHECK_LEAKS], ids=["semantic", "eval", "check-leaks"],
 )
 def test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs(
     filled_cache: Path,
@@ -734,9 +740,10 @@ def test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs(
             [*MAIN, "semantic", "--user", "anna.berg", "--query", "a"],
             SEEN_BY_PER_ONLY,
         ),
+        (EVAL, SEEN_BY_NOBODY),
         (CHECK_LEAKS, SEEN_BY_NOBODY),
     ],
-    ids=["semantic", "check-leaks"],
+    ids=["semantic", "eval", "check-leaks"],
 )
 def test_an_unusable_vector_of_a_hidden_chunk_changes_nothing(
     filled_cache: Path,
@@ -833,4 +840,5 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
 
     assert result.code == 0
     assert set(cache_paths) == {CACHE_FILE}
-    assert list(tmp_path.iterdir()) == []
+    written = [tmp_path / "reports"] if command == EVAL else []
+    assert list(tmp_path.iterdir()) == written

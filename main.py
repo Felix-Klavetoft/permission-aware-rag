@@ -13,10 +13,21 @@ from permission_aware_rag.embeddings import (
     EMBEDDING_MODEL,
     EmbeddingError,
     embed_query,
+    embed_texts,
     embed_with_cache,
     load_cache,
 )
-from permission_aware_rag.models import load_documents
+from permission_aware_rag.evaluation import (
+    TOP_KS,
+    build_evaluation,
+    build_trial,
+    may_see_target,
+)
+from permission_aware_rag.models import (
+    EvalCasesError,
+    load_documents,
+    read_eval_cases,
+)
 from permission_aware_rag.report import Data, build_report
 from permission_aware_rag.retrieval import (
     MissingVectorsError,
@@ -24,9 +35,10 @@ from permission_aware_rag.retrieval import (
     search_for_user,
     semantic_search,
 )
-lazy from permission_aware_rag.models import Chunk
+lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
+EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
 
 
 def load_json_file(file_path: str) -> Data | None:
@@ -71,11 +83,15 @@ def _api_key_or_exit() -> str:
     return api_key
 
 
-def _chunks_or_exit(data: Data) -> list[Chunk]:
+def _documents_or_exit(data: Data) -> list[Document]:
     try:
-        return chunk_all(load_documents(data))
+        return load_documents(data)
     except (ValueError, TypeError) as error:
         _fail(f"Dokumenten kunde inte chunkas: {error}")
+
+
+def _chunks_or_exit(data: Data) -> list[Chunk]:
+    return chunk_all(_documents_or_exit(data))
 
 
 def _search(data: Data, username: str, query: str) -> None:
@@ -126,6 +142,57 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     write_line(f"{len(results)} träffar")
 
 
+def _eval_cases_or_exit(
+    documents: list[Document], groups_per_user: list[list[str]],
+) -> list[EvalCase]:
+    try:
+        cases = read_eval_cases(EVAL_FILE, documents)
+    except EvalCasesError as error:
+        _fail(f"Frågorna i data/eval.json kunde inte läsas: {error}")
+    visible = {
+        may_see_target(case, documents, groups)
+        for case in cases
+        for groups in groups_per_user
+    }
+    if visible != {True, False}:
+        _fail(
+            "Frågorna i data/eval.json ger inte både synliga och osynliga måldokument.",
+        )
+    return cases
+
+
+def _eval(data: Data) -> None:
+    api_key = _api_key_or_exit()
+    documents = _documents_or_exit(data)
+    groups_per_user = [user.get("groups", []) for user in data["users"]]
+    cases = _eval_cases_or_exit(documents, groups_per_user)
+    chunks = chunk_all(documents)
+    try:
+        cache = load_cache(CACHE_PATH)
+        indexes = [index_for_user(chunks, groups, cache) for groups in groups_per_user]
+        query_vectors, _tokens = embed_texts([case.query for case in cases], api_key)
+    except MissingVectorsError as error:
+        _fail(str(error))
+    except EmbeddingError as error:
+        _fail(f"Embedding misslyckades: {error}")
+
+    trials = [
+        build_trial(
+            case,
+            documents,
+            groups,
+            semantic_search(chunks, index, groups, query_vector, top_k=max(TOP_KS)),
+        )
+        for groups, index in zip(groups_per_user, indexes, strict=True)
+        for case, query_vector in zip(cases, query_vectors, strict=True)
+    ]
+    text = "\n".join(build_evaluation(len(cases), len(groups_per_user), trials))
+    write_line(text)
+
+    Path("reports").mkdir(exist_ok=True)
+    Path("reports/eval.md").write_text(text, encoding="utf-8")
+
+
 def _report(data: Data) -> None:
     text = "\n".join(build_report(data))
     write_line(text)
@@ -152,6 +219,9 @@ def _parser() -> argparse.ArgumentParser:
     semantic_parser.add_argument(
         "--top-k", type=int, default=5, help="antal träffar (standard 5)",
     )
+    subparsers.add_parser(
+        "eval", help="mät hämtningen med frågorna i data/eval.json",
+    )
     return parser
 
 
@@ -171,6 +241,8 @@ def main() -> None:
         _embed(data)
     elif args.command == "semantic":
         _semantic(data, args.user, args.query, args.top_k)
+    elif args.command == "eval":
+        _eval(data)
     else:
         _report(data)
 

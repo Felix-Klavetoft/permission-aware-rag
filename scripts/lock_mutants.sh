@@ -34,6 +34,13 @@ mutants=(
     body = {\"model\": model"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
+    "key-on-eval-stdout|$M|    write_line(text)
+
+    Path(\"reports\").mkdir(exist_ok=True)
+    Path(\"reports/eval.md\")|    write_line(f\"{text} {api_key}\")
+
+    Path(\"reports\").mkdir(exist_ok=True)
+    Path(\"reports/eval.md\")"
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
     "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
@@ -48,10 +55,12 @@ mutants=(
     "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
     "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
+    "key-stripped-for-eval-queries|$M|embed_texts([case.query for case in cases], api_key)|embed_texts([case.query for case in cases], api_key.strip())"
     "key-stripped-for-leak-check-queries|$C|embed_texts(queries, api_key)|embed_texts(queries, api_key.strip())"
     "main-cache-in-working-directory|$M|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
-    "semantic-cache-in-working-directory|$M|load_cache(CACHE_PATH)|load_cache(Path(\".cache/embeddings.json\"))"
+    "semantic-cache-in-working-directory|$M|groups, load_cache(CACHE_PATH))|groups, load_cache(Path(\".cache/embeddings.json\")))"
+    "eval-cache-in-working-directory|$M|cache = load_cache(CACHE_PATH)|cache = load_cache(Path(\".cache/embeddings.json\"))"
     "temporary-cache-file-in-working-directory|$E|tmp_path = path.with_name(path.name + \".tmp\")|tmp_path = Path(path.name + \".tmp\")"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
@@ -93,8 +102,33 @@ mutants=(
         sys.exit(0)
 
     results"
-    "semantic-missing-vectors-exits-zero|$M|        _fail(str(error))|        write_line(str(error), sys.stderr)
+    "semantic-missing-vectors-exits-zero|$M|embed_query(query, api_key)
+    except MissingVectorsError as error:
+        _fail(str(error))|embed_query(query, api_key)
+    except MissingVectorsError as error:
+        write_line(str(error), sys.stderr)
         sys.exit(0)"
+    "eval-document-failure-exits-zero|$M|    documents = _documents_or_exit(data)
+    groups_per_user|    try:
+        documents = load_documents(data)
+    except (ValueError, TypeError):
+        sys.exit(0)
+    groups_per_user"
+    "eval-unreadable-questions-exits-zero|$M|        _fail(f\"Frågorna i data/eval.json kunde inte läsas: {error}\")|        write_line(f\"Frågorna i data/eval.json kunde inte läsas: {error}\", sys.stderr)
+        sys.exit(0)"
+    "eval-one-sided-questions-exits-zero|$M|    if visible != {True, False}:|    if visible != {True, False} and not sys.exit(0):"
+    "eval-missing-vectors-exits-zero|$M|for case in cases], api_key)
+    except MissingVectorsError as error:
+        _fail(str(error))|for case in cases], api_key)
+    except MissingVectorsError as error:
+        write_line(str(error), sys.stderr)
+        sys.exit(0)"
+    "eval-embedding-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
+
+    trials|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
+        sys.exit(0)
+
+    trials"
     "leak-check-missing-key-exits-zero|$C|kan inte köras\")
         sys.exit(1)|kan inte köras\")
         sys.exit(0)"

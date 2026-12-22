@@ -184,8 +184,10 @@ def run_script(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> ScriptRunner:
     caplog.set_level(logging.DEBUG)
+    monkeypatch.chdir(tmp_path)
 
     def run(script: str, *arguments: str) -> Run:
         monkeypatch.setattr("sys.argv", [script, *arguments])
