@@ -234,6 +234,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** `report` ligger sedan 2026-12-21 bredvid `retrieval` i det översta lagret, se "Rapporten ligger i paketet" nedan. Sedan 2026-12-22 ligger `evaluation` också där, se "Hämtningen är mätt" nedan.
 
+**Senare:** `llm` ligger sedan 2026-12-22 bredvid `chunking` och `embeddings`, se "LLM-klienten" nedan.
+
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
 
 **Beslut:** `load_json_file` i `main.py` fångar varje `OSError` från filen, inte bara `FileNotFoundError`, och skriver då `Filen '<sökväg>' kunde inte läsas.` på stderr med exit 1. En fil som inte är UTF-8 räknas som ogiltig JSON.
@@ -336,3 +338,30 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Alternativ:** lägga mätningen i ett eget lager över `retrieval`, så att den själv kan söka. Valdes bort, eftersom facit då hade kunnat hämtas från sökningens kod utan att något kontrakt föll.
 
 **Kontroll:** sju körningar av `eval` mot riktiga OpenAI, fem med en cache och två efter att `embed` hade byggt om den, gav samma `reports/eval.md`. Ett fristående skript som inte importerar paketet räknade fram samma 15 rader och samma par. Körningarna gjordes i en isolerad kopia, och bara `reports/eval.md` sparades. `embed` kördes i samma kopia och gav 90 nya vektorer med 1 536 tal, och sedan 90 träffar i cachen. Reglerna prövas i `tests/test_evaluation.py`, och kommandot med valda vektorer i `tests/test_eval_command.py`. `test_a_failed_write_leaves_only_the_last_measurement` där och `test_a_failed_write_leaves_only_the_last_report` i `tests/test_cli.py` avbryter skrivningen efter fem tecken. `test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time` och `test_two_reports_at_the_same_time_both_succeed` låter två körningar överlappa. Mutanterna med `eval` i namnet i `scripts/lock_mutants.sh` låser nyckeln, cachens plats och exit-koderna.
+
+## 2026-12-22: LLM-klienten
+
+**Beslut:** `create_message` i `src/permission_aware_rag/llm.py` skickar ett anrop till Anthropics Messages API med httpx. Den tar instruktionerna, en lista med texter och nyckeln. Instruktionerna skickas i `system`. Varje text blir ett eget textblock i ett enda meddelande från användaren, så att `ask` kan skicka frågan och chunkarna var för sig. Tillbaka kommer texten, `stop_reason` och antalet tokens. Inget kommando använder klienten förrän `ask` byggs.
+
+**Underlag, läst 2026-12-22:** [Errors](https://platform.claude.com/docs/en/api/errors), [Create a Message](https://platform.claude.com/docs/en/api/messages/create), [Rate limits](https://platform.claude.com/docs/en/api/rate-limits), [API versions](https://platform.claude.com/docs/en/api/versioning), [API overview](https://platform.claude.com/docs/en/api/overview), [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview) och [Pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+
+**Modellen:** `claude-haiku-5-5`, den billigaste i Anthropics prislista. För en prompt på högst 100 000 tokens kostar den 0,10 USD per miljon tokens in och 0,50 USD ut. Haiku 4.5 kostar 1 och 5 USD, Sonnet 5.6 kostar 2 och 10 USD.
+
+**`max_tokens`:** 4 096. Ett svar är citat ur högst tre chunkar på högst 600 tecken. Modellen tänker före svaret om inget annat anges, och de tokens den tänker med räknas också mot gränsen. Värdet är en uppskattning. Räcker det inte är `stop_reason` `max_tokens`, och klienten lämnar det vidare till anroparen.
+
+**Nyckeln:** skickas i `Authorization: Bearer`. API overview kallar `x-api-key` en äldre reservväg.
+
+**Omförsök:** högst tre försök. Klienten avgör i den här ordningen om ett felsvar försöks om:
+1. Status 402, eller `error.details.error_code` `enforced_spend_limit_reached` eller `contract_spend_limit_reached`, betyder att krediten, betalningen eller utgiftstaket stoppar anropet. Det försöks aldrig om, inte ens med `x-should-retry: true`.
+2. `x-should-retry: false` försöks aldrig om, och `x-should-retry: true` försöks om oavsett status.
+3. Annars försöks 429 och alla 5xx om. Andra 4xx gör det inte. Anthropics SDK försöker också om 408 och 409, men det gör inte den här klienten.
+
+Ett felsvar som inte går att läsa som JSON, eller som saknar felkoden, bedöms bara efter status och `x-should-retry`. Ett transportfel försöks också om, liksom ett svar som httpx inte kan packa upp. Till transportfel räknas att servern är tyst i mer än 120 sekunder. Ett utgiftstak som du själv har satt i Claude Console ger status 400 och försöks därför inte om.
+
+**Väntan:** `retry-after` i sekunder, annars 1 och sedan 2 sekunder. Klienten väntar så länge headern säger, också när det är lång tid, eftersom ett tidigare försök kan misslyckas enligt Anthropic. Ett värde som inte är ett tal med högst nio siffror före decimalpunkten, till exempel ett datum, ger den vanliga väntan.
+
+**Fel:** `LLMError` och raderna `försök n/3 misslyckades` på stderr innehåller bara status och fasta texter. Till skillnad från `embeddings.py` skriver klienten inte ut felkoden från svaret. Väntetiden skrivs inte heller ut. Ett tecken i nyckeln eller texten som inte går att skicka, till exempel en radbrytning i nyckeln, ger ett eget fel utan omförsök. httpx citerar hela nyckeln i sitt fel för en sådan nyckel, så det felet visas aldrig. Den 2026-12-22 svarade Anthropic på en påhittad nyckel med 401 och `x-should-retry: false`, så en felaktig nyckel ger `status 401, anropet ska inte göras om`.
+
+**Alternativ:** dela omförsöken med `embeddings.py`. Valdes bort, eftersom reglerna skiljer sig åt: OpenAI-klienten har andra koder för utgiftstak, skriver ut felkoden och läser varken `retry-after` eller `x-should-retry`.
+
+**Kontroll:** `tests/test_llm.py` stubbar httpx transport, så testerna ser det anrop som skulle ha skickats: adressen, nyckeln, API-versionen och hela innehållet. En tillfällig 429, en 429 för utgiftstak och `x-should-retry: false` prövas var för sig. Mutanterna med `llm-` i namnet i `scripts/lock_mutants.sh` låser att nyckeln inte syns och att den går oförändrad till rätt värd, också vid omförsök. Den 2026-12-22 kördes klienten också mot en server på den egna datorn, och en gång mot `api.anthropic.com` med en påhittad nyckel. Den har inte körts med en riktig nyckel.
