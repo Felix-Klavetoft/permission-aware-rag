@@ -16,6 +16,7 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 (cd "$repo" && uv sync --locked --quiet)
 
 E=src/permission_aware_rag/embeddings.py
+L=src/permission_aware_rag/llm.py
 P=src/permission_aware_rag/__init__.py
 M=main.py
 C=check_leaks.py
@@ -148,6 +149,22 @@ mutants=(
     "leak-check-ignores-unknown-verified-users|$C|        any_error = True
         write_line(f\"FEL facit|        write_line(f\"FEL facit"
     "transient-429-with-a-hidden-code-fails|$E|code in PERMANENT_429_CODES:|(code in PERMANENT_429_CODES or code == HIDDEN_CODE):"
+    "llm-key-in-retry-line|$L|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
+    "llm-key-in-give-up|$L|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
+    "llm-body-in-failure|$L|    failure = f\"status {response.status_code}\"|    failure = f\"status {response.status_code} {response.text}\""
+    "llm-body-in-wrong-shape|$L|svaret hade fel form\"|svaret hade fel form {response.text}\""
+    "llm-transport-error-shown|$L|        except httpx.RequestError:
+            last_failure = \"transportfel\"|        except httpx.RequestError as error:
+            last_failure = str(error)"
+    "llm-unsendable-key-shown|$L|            msg = \"nyckeln eller texten har tecken som inte går att skicka\"|            msg = str(sys.exception())"
+    "llm-key-in-log|$L|    last_failure = None
+|    last_failure = None
+    __import__(\"logging\").getLogger(__name__).warning(api_key)
+"
+    "llm-wrong-host|$L|\"https://api.anthropic.com/v1/messages\"|\"https://api.anthropic.com.example/v1/messages\""
+    "llm-wrong-host-on-retry|$L|                ANTHROPIC_MESSAGES_URL,|                ANTHROPIC_MESSAGES_URL if attempt == 1 else \"http://api.anthropic.com/v1/messages\","
+    "llm-key-stripped-in-header|$L|f\"Bearer {api_key}\"|f\"Bearer {api_key.strip()}\""
+    "llm-key-changed-on-retry|$L|                headers=headers,|                headers=headers if attempt == 1 else {**headers, \"Authorization\": f\"Bearer {api_key[:-1]}\"},"
     "package-entry-exits-one|$P|    write_line(\"Hello from permission-aware-rag!\")|    write_line(\"Hello from permission-aware-rag!\")
     return 1"
 )
