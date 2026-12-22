@@ -42,7 +42,7 @@ type = "layers"
 containers = ["permission_aware_rag"]
 layers = [
     "retrieval | report | evaluation",
-    "chunking | embeddings",
+    "chunking | embeddings | llm",
     "models | console",
 ]
 exhaustive = true
