@@ -1,4 +1,8 @@
+from itertools import pairwise
+
 import pytest
+from hypothesis import assume, example, given
+from hypothesis import strategies as st
 
 from permission_aware_rag.chunking import (
     CHUNK_SIZE,
@@ -7,6 +11,8 @@ from permission_aware_rag.chunking import (
     chunk_text,
 )
 from permission_aware_rag.models import Chunk, Document
+
+LONG_TEXTS = st.text(min_size=10)
 
 
 def document(doc_id: str, text: str) -> Document:
@@ -38,13 +44,42 @@ def test_overlapping_windows_of_four_cover_the_whole_text(
     assert chunk_text(text, 4, overlap) == windows
 
 
-@pytest.mark.parametrize(
-    ("size", "overlap"),
-    [(0, 0), (-1, 0), (4, -1), (4, 4), (4, 5)],
+@given(
+    text=st.text() | LONG_TEXTS,
+    overlap=st.integers(0, 10),
+    step=st.integers(1, 10),
 )
-def test_rejects_windows_that_cannot_advance(size: int, overlap: int) -> None:
+@example(text="", overlap=0, step=1)
+@example(text="abcdefgh", overlap=1, step=3)
+def test_windows_cover_the_text_and_follow_size_and_overlap(
+    text: str, overlap: int, step: int,
+) -> None:
+    size = overlap + step
+
+    windows = chunk_text(text, size, overlap)
+
+    assert all(0 < len(window) <= size for window in windows)
+    assert all(len(window) == size for window in windows[:-1])
+    for previous, window in pairwise(windows):
+        assert window[:overlap] == previous[step:]
+        assert len(window) > overlap
+    new_parts = windows[:1] + [window[overlap:] for window in windows[1:]]
+    assert "".join(new_parts) == text
+
+
+@given(text=st.text(), size=st.integers(), overlap=st.integers())
+@example(text="abcdefgh", size=0, overlap=0)
+@example(text="abcdefgh", size=-1, overlap=0)
+@example(text="abcdefgh", size=4, overlap=-1)
+@example(text="abcdefgh", size=4, overlap=4)
+@example(text="abcdefgh", size=4, overlap=5)
+def test_rejects_every_invalid_size_and_overlap(
+    text: str, size: int, overlap: int,
+) -> None:
+    assume(not 0 <= overlap < size)
+
     with pytest.raises(ValueError, match=r"size|overlap"):
-        chunk_text("abcdefgh", size, overlap)
+        chunk_text(text, size, overlap)
 
 
 def test_chunk_ids_hold_document_position_and_chunk_index() -> None:
