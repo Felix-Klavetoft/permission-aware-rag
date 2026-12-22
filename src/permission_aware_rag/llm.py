@@ -19,6 +19,7 @@ MAX_TOKENS = 4096
 MAX_ATTEMPTS = 3
 TIMEOUT_SECONDS = 120.0
 SPEND_LIMIT_CODES = ("contract_spend_limit_reached", "enforced_spend_limit_reached")
+GZIP_CODINGS = ("gzip", "x-gzip")
 KEY_SHAPE = re.compile(r"[!-~]+")
 RETRY_AFTER_SHAPE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
 
@@ -72,15 +73,17 @@ def _reject_unexpected_status(response: httpx.Response) -> None:
         raise _wrong_shape(response)
 
 
-def _unpack(body: bytes, encoding: str) -> bytes | None:
-    if encoding in ("", "identity"):
-        return body
-    if encoding != "gzip" or not body:
-        return None
-    try:
-        return gzip.decompress(body)
-    except (EOFError, gzip.BadGzipFile, zlib.error):
-        return None
+def _unpack(body: bytes, codings: Sequence[str]) -> bytes | None:
+    for coding in codings:
+        if coding in ("", "identity"):
+            continue
+        if coding not in GZIP_CODINGS or not body:
+            return None
+        try:
+            body = gzip.decompress(body)
+        except (EOFError, gzip.BadGzipFile, zlib.error):
+            return None
+    return body
 
 
 def _read_body(response: httpx.Response) -> bytes | None:
@@ -88,7 +91,8 @@ def _read_body(response: httpx.Response) -> bytes | None:
         body = b"".join(response.iter_raw())
     except httpx.RequestError:
         return None
-    return _unpack(body, response.headers.get("content-encoding", "").lower())
+    codings = response.headers.get_list("content-encoding", split_commas=True)
+    return _unpack(body, [coding.lower() for coding in codings])
 
 
 def _spend_limit_reached(response: httpx.Response, body: bytes | None) -> bool:

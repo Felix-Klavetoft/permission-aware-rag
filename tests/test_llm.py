@@ -190,13 +190,27 @@ def test_returns_the_text_the_stop_reason_and_the_tokens(
 
 
 @pytest.mark.parametrize(
-    ("body", "encoding"),
-    [(GZIPPED, "gzip"), (GZIPPED, "GZIP"), (PLAIN, "identity"), (PLAIN, "")],
+    "answer",
+    [
+        *[
+            encoded(200, GZIPPED, encoding)
+            for encoding in (
+                "gzip", "GZIP", "x-gzip", "gzip,", ",gzip", "identity, gzip",
+            )
+        ],
+        *[encoded(200, PLAIN, encoding) for encoding in ("identity", "", ",")],
+        encoded(200, gzip.compress(GZIPPED), "gzip, gzip"),
+        httpx.Response(
+            200,
+            headers=[("content-encoding", ""), ("content-encoding", "gzip")],
+            stream=httpx.ByteStream(GZIPPED),
+        ),
+    ],
 )
-def test_a_whole_body_is_read_in_the_encoding_it_has(
-    anthropic: FakeAnthropic, body: bytes, encoding: str,
+def test_a_whole_body_is_read_through_every_encoding_it_has(
+    anthropic: FakeAnthropic, answer: httpx.Response,
 ) -> None:
-    anthropic.answers.append(encoded(200, body, encoding))
+    anthropic.answers.append(answer)
 
     assert ask().text == "svar"
 
@@ -251,7 +265,10 @@ def test_an_answer_that_stopped_early_keeps_its_stop_reason(
             (encoded(500, body, x_should_retry="false"), f"status 500, {NO_RETRY}")
             for body in BROKEN_GZIP
         ],
-        (encoded(429, gzip.compress(SPENT_BODY)), f"status 429, {SPENT}"),
+        *[
+            (encoded(429, gzip.compress(SPENT_BODY), encoding), f"status 429, {SPENT}")
+            for encoding in ("gzip", "gzip,")
+        ],
         (httpx.Response(400, text=NESTED), "status 400"),
         (httpx.Response(200, text=SECRETS), WRONG_SHAPE),
         (httpx.Response(200, text=NESTED), WRONG_SHAPE),
@@ -314,6 +331,9 @@ def test_a_permanent_failure_fails_at_once_with_only_a_fixed_text(
         (cut_off(200), "transportfel"),
         *[(encoded(200, body), "transportfel") for body in BROKEN_GZIP],
         (encoded(200, PLAIN, "br"), "transportfel"),
+        (encoded(200, GZIPPED, "gzip, br"), "transportfel"),
+        (encoded(200, GZIPPED[:-8], "gzip,"), "transportfel"),
+        (encoded(200, gzip.compress(GZIPPED[:-8]), "gzip, gzip"), "transportfel"),
         (cut_off(409, x_should_retry="true"), "status 409"),
         (cut_off(429), "status 429"),
         (cut_off(500), "status 500"),
