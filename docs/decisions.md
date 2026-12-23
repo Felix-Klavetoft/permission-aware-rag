@@ -208,6 +208,8 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Move:** since 2026-12-19 `embeddings.py` is not a root module but is in `src/permission_aware_rag/`, see "The layers are in the package and checked by import-linter" below.
 
+**Later:** since 2026-12-24 the package has no `main()`. The installed command `permission-aware-rag` called it and only printed a greeting, so both are removed. The package still uses `write_line` in `embeddings.py` and `llm.py`.
+
 ## 2026-12-19: `error.code` is printed only when it looks like a code
 
 **Decision:** `_error_code` in `embeddings.py` returns `error.code` only when the value is a string of 1–64 characters from `a–z`, `0–9` and `_`, such as `invalid_api_key`. Any other value becomes `dold`, and the error message is then for example `status 401, kod dold`. A missing code is still `None`.

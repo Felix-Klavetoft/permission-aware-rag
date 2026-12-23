@@ -17,7 +17,6 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 
 E=src/permission_aware_rag/embeddings.py
 L=src/permission_aware_rag/llm.py
-P=src/permission_aware_rag/__init__.py
 M=main.py
 C=check_leaks.py
 
@@ -258,8 +257,6 @@ mutants=(
     "llm-wrong-host-on-retry|$L|                ANTHROPIC_MESSAGES_URL,|                ANTHROPIC_MESSAGES_URL if attempt == 1 else \"http://api.anthropic.com/v1/messages\","
     "llm-key-lowercased-in-header|$L|f\"Bearer {api_key}\"|f\"Bearer {api_key.lower()}\""
     "llm-key-changed-on-retry|$L|                headers=headers,|                headers=headers if attempt == 1 else {**headers, \"Authorization\": f\"Bearer {api_key[:-1]}\"},"
-    "package-entry-exits-one|$P|    write_line(\"Hello from permission-aware-rag!\")|    write_line(\"Hello from permission-aware-rag!\")
-    return 1"
 )
 
 apply_mutant() {
