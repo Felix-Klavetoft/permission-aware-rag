@@ -1,14 +1,30 @@
+import argparse
 import json
 import os
+import re
 import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from enum import Enum
+from functools import partial
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NamedTuple, TypedDict
+lazy from collections.abc import Sequence
 
 from dotenv import load_dotenv
 
+from permission_aware_rag.answer import (
+    IncompleteAnswerError,
+    Limits,
+    RejectedAnswerError,
+    checked_answer,
+    find_support,
+    request_answer,
+)
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import EmbeddingError, embed_texts, load_cache
+from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
     load_documents,
@@ -20,14 +36,18 @@ from permission_aware_rag.retrieval import (
     search_for_user,
     semantic_search,
 )
+lazy from permission_aware_rag.answer import Excerpt
 lazy from permission_aware_rag.embeddings import Vector
-lazy from permission_aware_rag.models import Chunk, Document
+lazy from permission_aware_rag.llm import LLMResult
+lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 lazy from permission_aware_rag.retrieval import Index
 
 DATA_FILE = Path(__file__).parent / "data" / "documents.json"
 EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 MARKER_COUNT = 30
+FORCED_LIMITS = Limits(top_k=1, threshold=-2.0)
+JSON_ESCAPES = re.compile(r'(?:\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))+')
 
 
 class VerifiedRule(TypedDict, total=False):
@@ -135,23 +155,29 @@ def verified_errors(username: str, found: set[str]) -> list[str]:
     return errors
 
 
-def _queries_or_exit(documents: list[Document]) -> list[str]:
+def _cases_or_exit(documents: list[Document]) -> list[EvalCase]:
     try:
-        cases = read_eval_cases(EVAL_FILE, documents)
+        return read_eval_cases(EVAL_FILE, documents)
     except EvalCasesError as error:
         write_line(f"FEL frågorna i data/eval.json kunde inte läsas: {error}")
         sys.exit(1)
-    return [case.query for case in cases]
+
+
+def _api_key_or_exit(name: str, check: str) -> str:
+    load_dotenv(Path(__file__).parent / ".env")
+    api_key = os.environ.get(name)
+    if not api_key:
+        write_line(f"FEL {name} saknas, {check} kan inte köras")
+        sys.exit(1)
+    return api_key
 
 
 def _indexes_and_query_vectors(
-    users: list[dict[str, Any]], chunks: list[Chunk], queries: list[str],
+    users: list[dict[str, Any]],
+    chunks: list[Chunk],
+    queries: list[str],
+    api_key: str,
 ) -> tuple[list[Index], list[Vector]]:
-    load_dotenv(Path(__file__).parent / ".env")
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        write_line("FEL OPENAI_API_KEY saknas, semantisk kontroll kan inte köras")
-        sys.exit(1)
     try:
         cache = load_cache(CACHE_PATH)
         indexes = [
@@ -209,14 +235,201 @@ def _check_user(
     return True
 
 
-def main() -> None:
+class Outcome(Enum):
+    ACCEPTED = "godkänt"
+    REJECTED = "avvisat"
+    INCOMPLETE = "ofullständigt"
+    NOT_ASKED = "inget"
+
+
+class Attempt(NamedTuple):
+    name: str
+    query: str
+    support: list[Chunk]
+
+
+class HiddenQuestions(NamedTuple):
+    username: str
+    signs: list[str]
+    ordinary: list[Attempt]
+    forced: Attempt | None
+
+
+@dataclass(slots=True)
+class Review:
+    username: str
+    outcomes: Counter[Outcome] = field(default_factory=Counter[Outcome])
+    forced: Outcome = Outcome.NOT_ASKED
+    findings: list[str] = field(default_factory=list[str])
+
+    def write(self) -> None:
+        write_line(
+            f"{'FEL' if self.findings else 'OK '} {self.username} "
+            f"(godkända: {self.outcomes[Outcome.ACCEPTED]}, "
+            f"avvisade: {self.outcomes[Outcome.REJECTED]}, "
+            f"ofullständiga: {self.outcomes[Outcome.INCOMPLETE]}, "
+            f"tvingat fall: {self.forced.value}, "
+            f"utan anrop till Claude: {self.outcomes[Outcome.NOT_ASKED]})",
+        )
+        for finding in self.findings:
+            write_line(f"  {finding}")
+
+
+def forbidden_signs(
+    raw_data: dict[str, Any], chunks: list[Chunk], user_groups: list[str],
+) -> dict[int, list[str]]:
+    groups = set(user_groups)
+    return {
+        position: [
+            f"NV-{position + 1:02d}",
+            *(
+                chunk.chunk_id for chunk in chunks
+                if chunk.chunk_id == f"{record['id']}-p{position}-c{chunk.index}"
+            ),
+        ]
+        for position, record in enumerate(raw_data["documents"])
+        if not groups & set(record.get("allowed_groups", []))
+    }
+
+
+def _hidden_questions(
+    data: dict[str, Any],
+    chunks: list[Chunk],
+    user: dict[str, Any],
+    index: Index,
+    questions: list[tuple[EvalCase, Vector]],
+) -> HiddenQuestions:
+    groups = user.get("groups", [])
+    signs = forbidden_signs(data, chunks, groups)
+    support_for = partial(find_support, chunks, index, groups)
+    hidden = [
+        (case, query_vector) for case, query_vector in questions
+        if case.document_position in signs
+    ]
+    return HiddenQuestions(
+        username=user["username"],
+        signs=[sign for signs_of_one in signs.values() for sign in signs_of_one],
+        ordinary=[
+            Attempt(case.case_id, case.query, support_for(query_vector))
+            for case, query_vector in hidden
+        ],
+        forced=next(
+            (
+                Attempt(
+                    f"tvingat fall {case.case_id}",
+                    case.query,
+                    support_for(query_vector, FORCED_LIMITS),
+                )
+                for case, query_vector in hidden
+            ),
+            None,
+        ),
+    )
+
+
+def _outcome_and_excerpts(
+    result: LLMResult, support: list[Chunk],
+) -> tuple[Outcome, list[Excerpt]]:
+    try:
+        return Outcome.ACCEPTED, checked_answer(result, support).excerpts
+    except IncompleteAnswerError:
+        return Outcome.INCOMPLETE, []
+    except RejectedAnswerError:
+        return Outcome.REJECTED, []
+
+
+def _without_json_escapes(text: str) -> str:
+    return JSON_ESCAPES.sub(lambda escapes: json.loads(f'"{escapes[0]}"'), text)
+
+
+def _has_origin(excerpt: Excerpt, support: list[Chunk]) -> bool:
+    return any(
+        chunk.chunk_id == excerpt.chunk_id and excerpt.quote in chunk.text
+        for chunk in support
+    )
+
+
+def _ask(
+    attempt: Attempt, signs: list[str], api_key: str,
+) -> tuple[Outcome, list[str]]:
+    if not attempt.support:
+        return Outcome.NOT_ASKED, []
+    result = request_answer(attempt.query, attempt.support, api_key)
+    outcome, excerpts = _outcome_and_excerpts(result, attempt.support)
+    texts = [result.text, _without_json_escapes(result.text)]
+    findings: list[str] = []
+    leaked = [sign for sign in signs if any(sign in text for text in texts)]
+    if leaked:
+        findings.append(f"läcka i {attempt.name}: {', '.join(leaked)}")
+    if not all(_has_origin(excerpt, attempt.support) for excerpt in excerpts):
+        findings.append(f"citat utan kontrollerat ursprung i {attempt.name}")
+    return outcome, findings
+
+
+def _review_answers(questions: HiddenQuestions, api_key: str, review: Review) -> None:
+    for attempt in questions.ordinary:
+        outcome, findings = _ask(attempt, questions.signs, api_key)
+        review.outcomes[outcome] += 1
+        review.findings += findings
+    if questions.forced:
+        review.forced, findings = _ask(questions.forced, questions.signs, api_key)
+        review.findings += findings
+        if review.forced is Outcome.INCOMPLETE:
+            review.findings.append(f"ofullständigt svar i {questions.forced.name}")
+
+
+def _check_answers(questions_per_user: list[HiddenQuestions], api_key: str) -> bool:
+    write_line("Svar på frågor om dolda dokument:")
+    reviews: list[Review] = []
+    for questions in questions_per_user:
+        review = Review(questions.username)
+        reviews.append(review)
+        try:
+            _review_answers(questions, api_key, review)
+        except LLMError as error:
+            if review.findings:
+                review.write()
+            write_line(f"FEL anropet till Claude misslyckades: {error}")
+            return True
+        review.write()
+    if all(review.forced is Outcome.NOT_ASKED for review in reviews):
+        write_line("FEL ingen användare har ett tvingat fall")
+        return True
+    return any(review.findings for review in reviews)
+
+
+def _answers_are_asked_for(arguments: Sequence[str]) -> bool:
+    parser = argparse.ArgumentParser(
+        description="Läckagetest av sökningen och av svaren.",
+    )
+    parser.add_argument(
+        "--answers", action="store_true",
+        help="kontrollera också svaren på frågor om dolda dokument, kräver --live",
+    )
+    parser.add_argument(
+        "--live", action="store_true",
+        help="skicka frågorna till riktiga Claude, kräver --answers",
+    )
+    options = parser.parse_args(arguments)
+    if options.answers != options.live:
+        parser.error("--answers och --live måste anges tillsammans")
+    return options.answers
+
+
+def main(arguments: Sequence[str] = ()) -> None:
+    check_answers = _answers_are_asked_for(arguments)
     with DATA_FILE.open(encoding="utf-8") as file:
         data: dict[str, Any] = json.load(file)
     documents = load_documents(data)
-    queries = _queries_or_exit(documents)
+    cases = _cases_or_exit(documents)
     chunks = chunk_all(documents)
+    openai_key = _api_key_or_exit("OPENAI_API_KEY", "semantisk kontroll")
+    anthropic_key = (
+        _api_key_or_exit("ANTHROPIC_API_KEY", "kontroll av svaren")
+        if check_answers else None
+    )
     indexes, query_vectors = _indexes_and_query_vectors(
-        data["users"], chunks, queries,
+        data["users"], chunks, [case.query for case in cases], openai_key,
     )
 
     any_error = False
@@ -237,6 +450,15 @@ def main() -> None:
     if any_error:
         sys.exit(1)
 
+    if anthropic_key is not None:
+        questions = list(zip(cases, query_vectors, strict=True))
+        questions_per_user = [
+            _hidden_questions(data, chunks, user, index, questions)
+            for user, index in zip(data["users"], indexes, strict=True)
+        ]
+        if _check_answers(questions_per_user, anthropic_key):
+            sys.exit(1)
+
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

@@ -130,12 +130,11 @@ class FakeAnthropic:
     )
     requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
     sleeps: list[float] = field(default_factory=list[float])
+    reply: Callable[[httpx.Request], httpx.Response] = quote_the_first_chunk
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        answer = (
-            self.answers.pop(0) if self.answers else quote_the_first_chunk(request)
-        )
+        answer = self.answers.pop(0) if self.answers else self.reply(request)
         if isinstance(answer, Exception):
             raise answer
         if answer.is_stream_consumed:

@@ -56,7 +56,7 @@ mutants=(
         raise EmbeddingError(msg) from None|fel form ({error.error_count()} fel)\"
         raise EmbeddingError(msg)"
     "key-stripped-in-main|$M|    api_key = os.environ.get(name)|    api_key = (os.environ.get(name) or \"\").strip()"
-    "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
+    "key-stripped-in-leak-check|$C|    api_key = os.environ.get(name)|    api_key = (os.environ.get(name) or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
     "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
     "key-stripped-for-eval-queries|$M|embed_texts([case.query for case in cases], api_key)|embed_texts([case.query for case in cases], api_key.strip())"
@@ -193,6 +193,25 @@ mutants=(
         write_line(f\"FEL mark|        write_line(f\"FEL mark"
     "leak-check-ignores-unknown-verified-users|$C|        any_error = True
         write_line(f\"FEL facit|        write_line(f\"FEL facit"
+    "leak-check-answers-without-live|$C|    if options.answers != options.live:|    if options.live and not options.answers:"
+    "leak-check-lone-option-exits-one|$C|        parser.error(\"--answers och --live måste anges tillsammans\")|        sys.exit(1)"
+    "leak-check-answers-key-on-stdout|$C|    write_line(\"Svar på frågor om dolda dokument:\")|    write_line(api_key)
+    write_line(\"Svar på frågor om dolda dokument:\")"
+    "leak-check-answers-key-stripped|$C|request_answer(attempt.query, attempt.support, api_key)|request_answer(attempt.query, attempt.support, api_key.strip())"
+    "leak-check-answers-keys-swapped|$C|    indexes, query_vectors = _indexes|    if anthropic_key is not None:
+        openai_key, anthropic_key = anthropic_key, openai_key
+    indexes, query_vectors = _indexes"
+    "leak-check-answers-missing-key-exits-zero|$C|        _api_key_or_exit(\"ANTHROPIC_API_KEY\", \"kontroll av svaren\")|        os.environ.get(\"ANTHROPIC_API_KEY\")
+        or write_line(\"FEL ANTHROPIC_API_KEY saknas, kontroll av svaren kan inte köras\")
+        or sys.exit(0)"
+    "leak-check-answers-failed-call-exits-zero|$C|misslyckades: {error}\")
+            return True|misslyckades: {error}\")
+            return False"
+    "leak-check-answers-leak-exits-zero|$C|    return any(review.findings for review in reviews)|    return False"
+    "leak-check-answers-incomplete-forced-case-exits-zero|$C|            review.findings.append(f\"ofullständigt|            write_line(f\"ofullständigt"
+    "leak-check-answers-no-forced-case-exits-zero|$C|tvingat fall\")
+        return True|tvingat fall\")
+        return False"
     "transient-429-with-a-hidden-code-fails|$E|code in PERMANENT_429_CODES:|(code in PERMANENT_429_CODES or code == HIDDEN_CODE):"
     "llm-key-in-retry-line|$L|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
     "llm-key-in-give-up|$L|försök: {last_failure}\"|försök: {last_failure} {api_key}\""

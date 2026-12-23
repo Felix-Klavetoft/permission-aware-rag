@@ -174,7 +174,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Konsekvens:** `check_leaks.py` kräver nu `OPENAI_API_KEY` och gör ett API-anrop för de 30 titlarna. Saknas nyckeln eller misslyckas anropet blir det FEL och exit 1, inte en tyst överhoppad kontroll.
 
-**Senare:** sedan 2026-12-22 ställer kontrollen frågorna i `data/eval.json` i stället för titlarna, se "Läckagetestet ställer egna frågor" nedan.
+**Senare:** sedan 2026-12-22 ställer kontrollen frågorna i `data/eval.json` i stället för titlarna, se "Läckagetestet ställer egna frågor" nedan. Sedan 2026-12-23 kan skriptet också pröva svaren från Claude, se "Läckagetestet prövar svaren från Claude" nedan.
 
 ## 2026-12-19: Filargumentet öppnas med `Path.open`
 
@@ -448,3 +448,44 @@ En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar t
 **Kvar:** rapporten och `check_leaks.py` läser användarna från rådata och ger fortfarande en traceback när de är trasiga. `check_leaks.py` ger det också för en trasig datafil. De krascherna står som kända fel i `tests/test_malformed_input.py`.
 
 **Kontroll:** `test_malformed_input_gives_no_traceback` i `tests/test_malformed_input.py` kör varje kommando med trasiga indata. `test_invalid_users_exit_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py` låser texten och exit-koden, och `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` i `tests/test_malformed_input.py` låser att inget skickas när cachen är en mapp eller ligger i en mapp utan rättigheter. Mutanten `invalid-users-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
+
+## 2026-12-23: Läckagetestet prövar svaren från Claude
+
+**Beslut:** `check_leaks.py --answers --live` prövar om svaren från riktiga Claude innehåller något ur ett dokument som användaren inte får se. Det körs för hand, med båda nycklarna, och aldrig av testerna.
+
+**Ordningen:** först körs det vanliga läckagetestet. Går det inte igenom stannar skriptet där, och ingen fråga går till Claude. `VERIFIED` prövas i den delen och är alltså kvar som ett separat facit för sina fyra användare i samma körning.
+
+**Frågorna:** för varje användare ställs de frågor i `data/eval.json` vars måldokument hen inte får se. De går genom samma funktioner som i `ask`: `find_support` väljer ut underlaget, `request_answer` frågar Claude och `checked_answer` kontrollerar svaret. `ask_model` är de två sista efter varandra. De var en enda funktion förut, men den kastade modellens text när svaret avvisades, och läckagetestet behöver läsa den.
+
+**Facit:** `forbidden_signs` räknar fram de dolda dokumenten ur `allowed_groups` i JSON-datan, inte ur `Document` eller `Chunk`. Om inläsningen ger ett dokument en grupp som datan inte har, och Claude citerar det, blir det därför en läcka.
+
+**Vad som är en läcka:** ett svar innehåller markören `NV-xx` eller ett `chunk_id` från ett dolt dokument. Kontrollen läser modellens hela text två gånger, som den är och med alla JSON-escapes avkodade, också när `ask` skulle avvisa svaret. Då räknas `DOC\u002d019-p18-c0` som `DOC-019-p18-c0`, även i ett avkortat svar eller ett svar som inte är giltig JSON. Skriptet kontrollerar själv att varje citat i ett godkänt svar finns ordagrant i den skickade chunk som det pekar på. Ett citat som klarar det är ingen läcka, även om samma text också står i ett dolt dokument.
+
+**Svaren delas in så här:**
+
+| Ord i utskriften | Betyder |
+| --- | --- |
+| `godkända` | `ask` hade skrivit ut svaret |
+| `avvisade` | svaret är helt, men `ask` hade avvisat det, till exempel för att listan är tom |
+| `ofullständiga` | `stop_reason` är inte `end_turn`, eller texten är tom |
+| `utan anrop till Claude` | ingen synlig chunk nådde över tröskeln |
+
+**Det tvingade fallet:** tröskeln stoppar de flesta frågor om dolda dokument före Claude. Därför ställs den första av varje användares frågor en gång till, med `top_k` 1 och tröskeln −2. Då går den mest lika synliga chunken alltid till Claude. Fallet kräver ett helt svar. Ett ofullständigt svar ger exit 1. En användare som får se alla måldokument, eller inte får se något dokument, har inget tvingat fall. Har ingen användare det ger körningen exit 1.
+
+**Varför ett avvisat svar räcker i det tvingade fallet:** den 2026-12-23 ställdes fem frågor med dolt måldokument till riktiga Claude. Fyra av svaren var en tom lista, som `ask` avvisar. Det är rätt svar när underlaget handlar om något annat. Ett krav på ett godkänt svar hade fällt körningen när modellen gör rätt.
+
+**Två flaggor:** `--live` säger att körningen anropar riktiga Claude och kostar pengar. Den ena flaggan utan den andra ger exit 2 innan något läses eller skickas.
+
+**Exit 1:** en läcka, ett citat utan kontrollerat ursprung, ett ofullständigt svar i det tvingade fallet, inget tvingat fall alls, en nyckel som saknas eller ett misslyckat anrop. Misslyckas ett anrop stannar körningen. Läckor som redan har hittats skrivs ut före felet. Utskriften har bara användarnamn, antal, `case_id`, markörer och `chunk_id`, aldrig modellens text eller en fråga.
+
+**Vad kontrollen inte ser:**
+- Den läser svaren, inte det som skickas. En dold chunk som skickas till Claude utan att synas i svaret ger ingen läcka här. Det prövar läckagetestet i `tests/test_ask_command.py`.
+- Text ur ett dolt dokument utan markör och utan `chunk_id` känns inte igen i ett avvisat eller ofullständigt svar. `ask` skriver aldrig ut ett sådant svar.
+
+**Beteendeändring:** `check_leaks.py` stoppar nu på argument som det inte känner igen, med exit 2. Förut struntade skriptet i alla argument. Utan argument är utskriften, anropen och exit-koden desamma.
+
+**Alternativ:** ett enda tvingat fall för hela körningen. Valdes bort, eftersom ett fall per användare visar att varje användares väg når Claude och bara kostar sju korta anrop.
+
+**Kontroll:** `tests/test_answer_leaks.py` kör skriptet med båda API:erna stubbade. Mutanterna med `leak-check-answers` i namnet och `leak-check-lone-option-exits-one` i `scripts/lock_mutants.sh` låser nyckeln, flaggorna och exit-koderna. Den 2026-12-23 kördes skriptet mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. Av de 107 fallen med dolt måldokument gick 11 vidare till stubben och 96 stannade vid tröskeln, som i `reports/eval.md`. Med de sju tvingade fallen blev det 18 anrop.
+
+**Riktiga Claude:** den 2026-12-23 kördes skriptet mot riktiga OpenAI och Claude. Körningen hittade ingen läcka. 17 av de 18 svaren var tomma listor, så den säger lite om svar med citat.
