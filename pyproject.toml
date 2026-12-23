@@ -1,8 +1,10 @@
 [project]
 name = "permission-aware-rag"
 version = "0.1.0"
-description = "Add your description here"
+description = "Answers questions from a set of documents, and uses only the documents that the person asking may see"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Felix Klavetoft", email = "362084852+Felix-Klavetoft@users.noreply.github.com" }
 ]

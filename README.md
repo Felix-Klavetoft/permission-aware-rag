@@ -207,3 +207,7 @@ The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks
 - A connection to a real source, such as SharePoint. The documents are in one JSON file.
 
 [`docs/decisions.md`](docs/decisions.md) has the reasons for the design choices.
+
+## License
+
+permission-aware-rag has the [MIT license](LICENSE).
