@@ -351,7 +351,7 @@ Två beteendeändringar följer med. En nyckel som börjar med ett mellanslag, e
 
 **Kontroll:** sju körningar av `eval` mot riktiga OpenAI, fem med en cache och två efter att `embed` hade byggt om den, gav samma `reports/eval.md`. Ett fristående skript som inte importerar paketet räknade fram samma 15 rader och samma par. Körningarna gjordes i en isolerad kopia, och bara `reports/eval.md` sparades. `embed` kördes i samma kopia och gav 90 nya vektorer med 1 536 tal, och sedan 90 träffar i cachen. Reglerna prövas i `tests/test_evaluation.py`, och kommandot med valda vektorer i `tests/test_eval_command.py`. `test_a_failed_write_leaves_only_the_last_measurement` där och `test_a_failed_write_leaves_only_the_last_report` i `tests/test_cli.py` avbryter skrivningen efter fem tecken. `test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time` och `test_two_reports_at_the_same_time_both_succeed` låter två körningar överlappa. Mutanterna med `eval` i namnet i `scripts/lock_mutants.sh` låser nyckeln, cachens plats och exit-koderna.
 
-**Senare:** `ask` använder paret sedan 2026-12-23. `TOP_K` och `THRESHOLD` ligger i `answer.py`, se "`ask` svarar bara med kontrollerade citat" nedan.
+**Senare:** `ask` använder paret sedan 2026-12-23. `TOP_K` och `THRESHOLD` ligger i `answer.py`, se "`ask` svarar bara med kontrollerade citat" nedan. Sedan samma dag byter `eval` bara ut sitt eget avsnitt i `reports/eval.md`, se "`eval --answers` mäter svaren" nedan.
 
 ## 2026-12-22: LLM-klienten
 
@@ -422,7 +422,7 @@ Ett avvisat svar ger ett fast felmeddelande på stderr, tom stdout och exit 2. M
 
 **Alternativ:** en enda funktion som lämnar ett svar eller `None`. Valdes bort, eftersom läckagetestet och mätningen behöver skilja på "inget underlag" och ett avvisat svar. I stället väljer `find_support` ut underlaget och `ask_model` frågar modellen.
 
-**Kontroll:** `tests/test_ask_command.py` kör kommandot med båda API:erna stubbade. Läckagetestet ställer för varje användare en fråga med samma vektor som var och en av de chunkar hen inte får se. Det läser det anrop som skulle ha skickats till Claude och jämför `chunk_id` och text med `allowed_groups` i dokumenten. Ett test kräver att `TOP_K` och `THRESHOLD` är paret på sista raden i `reports/eval.md`. Mutanterna med `ask` i namnet i `scripts/lock_mutants.sh` låser nycklarna, cachens plats och exit-koderna. `scripts/anthropic_stub.py` stubbar Claude för körningar utan nyckel. Den 2026-12-23 kördes `embed` och sedan `ask` mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. De 30 frågorna i `data/eval.json` ställdes av alla 7 användare, 210 gånger totalt. 100 frågor gick vidare till den stubbade modellen med sammanlagt 251 chunkar, och ingen av dem var dold för användaren. Måldokumentet skickades i 89 av de 103 fall där användaren får se det. `ask` svarade "Inget underlag för frågan" i 96 av de 107 fall där hen inte får det. Det är samma andelar som i `reports/eval.md`, 0,864 och 0,897.
+**Kontroll:** `tests/test_ask_command.py` kör kommandot med båda API:erna stubbade. Läckagetestet ställer för varje användare en fråga med samma vektor som var och en av de chunkar hen inte får se. Det läser det anrop som skulle ha skickats till Claude och jämför `chunk_id` och text med `allowed_groups` i dokumenten. Ett test kräver att `TOP_K` och `THRESHOLD` är paret på raden `Bäst:` i `reports/eval.md`. Mutanterna med `ask` i namnet i `scripts/lock_mutants.sh` låser nycklarna, cachens plats och exit-koderna. `scripts/anthropic_stub.py` stubbar Claude för körningar utan nyckel. Den 2026-12-23 kördes `embed` och sedan `ask` mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. De 30 frågorna i `data/eval.json` ställdes av alla 7 användare, 210 gånger totalt. 100 frågor gick vidare till den stubbade modellen med sammanlagt 251 chunkar, och ingen av dem var dold för användaren. Måldokumentet skickades i 89 av de 103 fall där användaren får se det. `ask` svarade "Inget underlag för frågan" i 96 av de 107 fall där hen inte får det. Det är samma andelar som i `reports/eval.md`, 0,864 och 0,897.
 
 **Riktiga Claude:** den 2026-12-23 kördes `ask` mot riktiga OpenAI och Claude. API:et godtog anropet och schemat. Hur ofta citaten besvarar frågan är inte mätt.
 
@@ -493,3 +493,41 @@ En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar t
 **Kontroll:** `tests/test_answer_leaks.py` kör skriptet med båda API:erna stubbade. Mutanterna med `leak-check-answers` i namnet och `leak-check-lone-option-exits-one` i `scripts/lock_mutants.sh` låser nyckeln, flaggorna och exit-koderna. Den 2026-12-23 kördes skriptet mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. Av de 107 fallen med dolt måldokument gick 11 vidare till stubben och 96 stannade vid tröskeln, som i `reports/eval.md`. Med de sju tvingade fallen blev det 18 anrop.
 
 **Riktiga Claude:** den 2026-12-23 kördes skriptet mot riktiga OpenAI och Claude. Körningen hittade ingen läcka. 17 av de 18 svaren var tomma listor, så den säger lite om svar med citat.
+
+## 2026-12-23: `eval --answers` mäter svaren
+
+**Beslut:** `main.py <fil> eval --answers` ställer samma 210 fall som `eval`, på samma väg som `ask`, och skriver ut tre andelar. Det körs för hand, med båda nycklarna.
+
+**Vad som mäts:**
+
+| Andel | Nämnare |
+| --- | --- |
+| Godkända svar | fall där användaren får se måldokumentet |
+| Godkända svar som citerar måldokumentet | samma fall |
+| `Inget underlag för frågan` | fall där användaren inte får se måldokumentet |
+
+Ett godkänt svar är ett svar som `ask` hade skrivit ut. Avvisade svar och fall utan underlag räknas med i nämnaren. Ett svar citerar måldokumentet när minst ett av dess `chunk_id` hör till det dokumentet. DOC-012 finns på två positioner, och ett citat ur fel DOC-012 räknas inte.
+
+**Vad siffrorna inte säger:**
+- Ett godkänt svar har citat som finns i underlaget. Andelen säger inte om citaten besvarar frågan.
+- En tom lista från Claude räknas som ett avvisat svar, också när ingen chunk besvarar frågan och listan är rätt svar.
+- Den tredje andelen beror på vektorerna och tröskeln, inte på Claude. Med samma vektorer är den densamma som "Osynliga måldokument utan träff" för `top_k` 3 och tröskeln 0,50 i avsnittet "Hämtning".
+
+**Facit kommer inte från svaret:** `evaluation.py` får veta vilka `chunk_id` ett svar citerar och räknar själv ut måldokumentet och vem som får se det, från `allowed_groups`. Modulen ligger under `answer` i lagren och får inte importera den.
+
+**Varje läge har sitt eget avsnitt i `reports/eval.md`:** `eval` byter ut "Hämtning" och `eval --answers` byter ut "Svar". Resten av texten i filen ligger kvar. Ett avsnitt som saknas läggs sist, och mellan två avsnitt blir det alltid en tom rad. Filen läses när körningen är klar och byts ut i ett steg. Har en annan körning ändrat filen under skrivningen läses den om, så att båda körningarnas avsnitt finns kvar.
+
+**En lucka är kvar:** sparar en annan körning mellan den sista läsningen och bytet försvinner dess avsnitt. Mellan dem ligger inget arbete, varken anrop eller skrivning. Ett fillås hade stängt luckan, men det görs på olika sätt i Windows och Unix. Det är inte värt koden när en operatör kör kommandot för hand.
+
+**Fel:** `ANTHROPIC_API_KEY` läses innan något skickas. Ett misslyckat anrop till Claude ger `Anropet till Claude misslyckades: <orsak>` och exit 1. Då skrivs inga andelar ut, och `reports/eval.md` är som förut.
+
+**Beteendeändringar i `eval`:**
+- Text utanför avsnittet "Hämtning" ligger kvar i `reports/eval.md`. Förut ersattes hela filen.
+- En `reports/eval.md` som inte går att läsa ger `Filen 'reports/eval.md' kunde inte läsas.` och exit 1 innan något skickas. Det gäller en mapp på filens plats, en fil utan läsrättighet och en fil som inte är UTF-8. Förut gav mappen en traceback efter anropet till OpenAI, och de andra två ersattes.
+- En dokumenttext som inte går att koda, som JSON-escapen `"\ud800"`, ger `Ett dokument har tecken som inte går att skicka` och exit 1 innan något skickas, om någon användare får se dokumentet. Förut gav den en traceback.
+
+**Kvar:** ett dokument-id som inte går att koda stoppar `eval --answers` först efter anropet till OpenAI, som i `ask`. En mapp `reports` utan skrivrättighet ger en traceback i båda lägena, efter att andelarna har skrivits ut. Det gjorde den redan i `eval`.
+
+**Riktiga Claude är inte körd:** `reports/eval.md` har därför inget avsnitt "Svar" än. Den 2026-12-23 kördes `embed`, `eval` och `eval --answers` mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. `eval` gav samma `reports/eval.md` som den incheckade. 100 av de 210 fallen gick vidare till stubben, som citerade varje chunk den fick. Andelarna blev 0,864, 0,864 och 0,897. De två sista är desamma som i raden för `top_k` 3 och tröskeln 0,50. Med de vektorerna kan andelen svar som citerar måldokumentet inte bli högre än 0,864, eftersom dokumentet bara skickas till Claude i de fallen.
+
+**Kontroll:** `tests/test_eval_command.py` kör båda lägena med båda API:erna stubbade. Ett test citerar varje skickad chunk och kräver att andra och tredje andelen då är desamma som i raden för `top_k` 3 och tröskeln 0,50 i "Hämtning". `tests/test_evaluation.py` prövar andelarna och bytet av avsnitt. Mutanterna med `eval-answers` i namnet, `eval-unreadable-saved-file-exits-zero` och `eval-unsendable-document-exits-zero` i `scripts/lock_mutants.sh` låser nycklarna och exit-koderna.
