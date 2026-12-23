@@ -5,7 +5,7 @@ import time
 import zlib
 from dataclasses import dataclass
 from http import HTTPStatus
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -141,7 +141,9 @@ def _parse_result(response: httpx.Response, body: bytes) -> LLMResult:
     )
 
 
-def create_message(system: str, parts: Sequence[str], api_key: str) -> LLMResult:
+def create_message(
+    system: str, parts: Sequence[str], schema: Mapping[str, object], api_key: str,
+) -> LLMResult:
     if not KEY_SHAPE.fullmatch(api_key):
         msg = "nyckeln är tom eller har otillåtna tecken"
         raise LLMError(msg)
@@ -156,6 +158,7 @@ def create_message(system: str, parts: Sequence[str], api_key: str) -> LLMResult
         "max_tokens": MAX_TOKENS,
         "system": system,
         "messages": [{"role": "user", "content": content}],
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
     }
     last_failure = None
 

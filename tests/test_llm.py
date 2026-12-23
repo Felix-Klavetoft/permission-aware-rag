@@ -15,6 +15,7 @@ from tests.conftest import API_KEY, key_fragments_in
 INSTRUCTIONS = "Svara bara med citat."
 QUESTION = "Hur många semesterdagar har jag?"
 CHUNK = "HEMLIG-CHUNK: anställda har 25 semesterdagar"
+SCHEMA = {"type": "object", "additionalProperties": False}
 SECRETS = f"{API_KEY} {CHUNK}"
 GAVE_UP = "gav upp efter 3 försök: "
 SPENT = "krediten, betalningen eller utgiftstaket stoppar anropet"
@@ -138,7 +139,7 @@ BROKEN_GZIP = [
 
 
 def ask() -> LLMResult:
-    return create_message(INSTRUCTIONS, [QUESTION, CHUNK], API_KEY)
+    return create_message(INSTRUCTIONS, [QUESTION, CHUNK], SCHEMA, API_KEY)
 
 
 def assert_sent_unchanged(requests: list[httpx.Request], times: int) -> None:
@@ -159,6 +160,7 @@ def assert_sent_unchanged(requests: list[httpx.Request], times: int) -> None:
         "messages": [
             {"role": "user", "content": [text_block(QUESTION), text_block(CHUNK)]},
         ],
+        "output_config": {"format": {"type": "json_schema", "schema": SCHEMA}},
     }
     url = "https://api.anthropic.com/v1/messages"
     assert sent == [("POST", url, f"Bearer {API_KEY}", "2026-10-21", body)] * times
@@ -432,7 +434,7 @@ def test_a_text_that_cannot_be_sent_fails_before_any_request(
     anthropic: FakeAnthropic,
 ) -> None:
     with pytest.raises(LLMError) as caught:
-        create_message(INSTRUCTIONS, ["\ud800"], API_KEY)
+        create_message(INSTRUCTIONS, ["\ud800"], SCHEMA, API_KEY)
 
     assert str(caught.value) == "texten har tecken som inte går att skicka"
     assert anthropic.requests == []
@@ -468,7 +470,7 @@ def test_a_key_with_an_illegal_character_is_not_sent_or_logged(
     caplog.set_level(logging.DEBUG)
 
     with pytest.raises(LLMError) as caught:
-        create_message(INSTRUCTIONS, [CHUNK], api_key)
+        create_message(INSTRUCTIONS, [CHUNK], SCHEMA, api_key)
 
     assert key_fragments_in(caplog.text) == []
     assert caplog.records == []
