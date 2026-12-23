@@ -6,8 +6,10 @@ import pytest
 from permission_aware_rag.models import (
     Document,
     EvalCase,
+    User,
     load_documents,
     load_eval_cases,
+    load_users,
 )
 
 
@@ -129,6 +131,46 @@ def test_rejects_invalid_records(
 ) -> None:
     with pytest.raises(error, match=message):
         load_documents(data)
+
+
+def test_builds_users_in_order_and_a_user_without_groups_gets_none() -> None:
+    users = load_users(
+        {"users": [{"username": "bo.ek", "groups": ["hr"]}, {"username": "eva.lind"}]},
+    )
+
+    assert users == [
+        User(username="bo.ek", groups=["hr"]),
+        User(username="eva.lind", groups=[]),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data", "error", "message"),
+    [
+        ({}, ValueError, "^'users' saknas$"),
+        ({"users": {"bo.ek": ["hr"]}}, TypeError, "^'users' måste vara en lista$"),
+        ({"users": ["bo.ek"]}, TypeError, r"^users\[0\]: posten måste vara ett objekt$"),
+        (
+            {"users": [{"username": "bo.ek"}, {"groups": ["hr"]}]},
+            ValueError,
+            r"^users\[1\]: fältet 'username' saknas$",
+        ),
+        *[
+            (
+                {"users": [{"username": "bo.ek", "groups": groups}]},
+                TypeError,
+                r"^users\[0\] \(bo.ek\): "
+                "fältet 'groups' måste vara en lista med strängar$",
+            )
+            for groups in (None, "hr", ["hr", 1])
+        ],
+    ],
+)
+def test_rejects_invalid_users(
+    data: dict[str, Any], error: type[Exception], message: str,
+) -> None:
+    with pytest.raises(error, match=message):
+        load_users(data)
 
 
 def test_builds_eval_cases_in_order_for_two_documents_with_the_same_id() -> None:

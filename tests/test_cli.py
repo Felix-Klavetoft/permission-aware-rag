@@ -316,7 +316,11 @@ def test_report_counts_chunks(
         (None, "hittades inte."),
         (b"{inte json", "är inte en giltig JSON-fil."),
         (b"\xff{}", "är inte en giltig JSON-fil."),
+        (b"[" * 200_000 + b"]" * 200_000, "kunde inte läsas."),
+        (b"9" * 4301, "kunde inte läsas."),
+        (b"[]", "har inte ett JSON-objekt överst."),
     ],
+    ids=["missing", "not-json", "not-utf-8", "nested-lists", "a-long-number", "a-list"],
 )
 def test_unreadable_file_exits_with_one(
     run_script: ScriptRunner,

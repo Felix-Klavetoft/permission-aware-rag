@@ -26,12 +26,9 @@ MAIN_ARGUMENTS = {
     "eval": ["eval"],
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
-CRASH_ON_USERS = {"report", "search", "semantic", "ask", "eval", LEAK_CHECK}
-CRASH_ON_THE_CACHE = {"embed", "semantic", "ask", "eval", LEAK_CHECK}
+CRASH_ON_USERS = {"report", LEAK_CHECK}
 CRASH_ON_THE_KEY = {"semantic", "eval", LEAK_CHECK}
-CRASH_ON_THE_FILE = {
-    "report", "search", "embed", "semantic", "ask", "eval", LEAK_CHECK,
-}
+CRASH_ON_THE_FILE = {LEAK_CHECK}
 
 DATA = load_data()
 REAL_HTTPX_POST = httpx.post
@@ -102,9 +99,7 @@ def a_key_outside_ascii(app: App) -> None:
 
 
 INPUTS = {
-    "an-empty-object": MalformedInput(
-        documents({}), {"report", "search", "semantic", "ask", LEAK_CHECK},
-    ),
+    "an-empty-object": MalformedInput(documents({}), {"report", LEAK_CHECK}),
     "null-allowed-groups": MalformedInput(
         documents(
             DATA
@@ -112,7 +107,7 @@ INPUTS = {
         ),
         {"report", LEAK_CHECK},
     ),
-    "a-folder-as-cache": MalformedInput(a_folder_as_cache, CRASH_ON_THE_CACHE),
+    "a-folder-as-cache": MalformedInput(a_folder_as_cache, set()),
     "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, CRASH_ON_THE_KEY),
     "no-documents": MalformedInput(
         documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
@@ -131,7 +126,7 @@ INPUTS = {
     ),
     "a-list-at-the-top": MalformedInput(documents([DATA]), CRASH_ON_THE_FILE),
     "nested-lists-as-cache": MalformedInput(
-        text_in(CACHE, NESTED_LISTS), CRASH_ON_THE_CACHE,
+        text_in(CACHE, NESTED_LISTS), set(),
     ),
     "nested-lists-as-documents": MalformedInput(
         text_in(DOCUMENTS, NESTED_LISTS), CRASH_ON_THE_FILE,

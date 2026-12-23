@@ -271,6 +271,25 @@ def test_only_a_vector_of_1536_numbers_is_loaded(tmp_path: Path) -> None:
     assert load_cache(path) == {"1536": [1.0] * 1536}
 
 
+def test_a_cache_file_the_json_reader_cannot_read_counts_as_empty(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache.json"
+    path.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+
+    assert load_cache(path) == {}
+
+
+def test_a_folder_as_cache_stops_embed_before_any_request(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=tmp_path)
+
+    assert str(caught.value) == f"cachen '{tmp_path}' kunde inte läsas"
+    assert openai.requests == []
+
+
 def test_embed_with_cache_sends_each_new_text_once(
     openai: FakeOpenAI,
     tmp_path: Path,
