@@ -8,6 +8,7 @@ from typing import Any, NoReturn
 
 from dotenv import load_dotenv
 
+from permission_aware_rag.answer import RejectedAnswerError, ask_model, find_support
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import (
@@ -24,6 +25,7 @@ from permission_aware_rag.evaluation import (
     build_trial,
     may_see_target,
 )
+from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
     load_documents,
@@ -66,9 +68,9 @@ def find_user(users: list[dict[str, Any]], username: str) -> dict[str, Any] | No
     return None
 
 
-def _fail(message: str) -> NoReturn:
+def _fail(message: str, code: int = 1) -> NoReturn:
     write_line(message, sys.stderr)
-    sys.exit(1)
+    sys.exit(code)
 
 
 def _user_or_exit(data: Data, username: str) -> dict[str, Any]:
@@ -154,6 +156,37 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     write_line(f"{len(results)} träffar")
 
 
+def _ask(data: Data, username: str, query: str) -> None:
+    groups = _user_or_exit(data, username).get("groups", [])
+    openai_key = _api_key_or_exit("OPENAI_API_KEY")
+    anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY")
+    chunks = _chunks_or_exit(data)
+    try:
+        index, query_vector = _index_and_query_vector_or_exit(
+            chunks, groups, query, openai_key,
+        )
+    except UnicodeEncodeError:
+        _fail("Nyckeln, frågan eller ett dokument har tecken som inte går att skicka")
+
+    support = find_support(chunks, index, groups, query_vector)
+    if not support:
+        write_line("Inget underlag för frågan")
+        return
+    try:
+        answer = ask_model(query, support, anthropic_key)
+    except LLMError as error:
+        _fail(f"Anropet till Claude misslyckades: {error}")
+    except RejectedAnswerError:
+        _fail(
+            "Svaret från modellen avvisades. Det var tomt, avkortat, ogiltigt eller "
+            "hade ett citat som inte finns i underlaget.",
+            code=2,
+        )
+    for excerpt in answer.excerpts:
+        write_line(f"{excerpt.quote} [{excerpt.chunk_id}]")
+    write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
+
+
 def _save_report(name: str, text: str) -> None:
     folder = Path("reports")
     folder.mkdir(exist_ok=True)
@@ -236,6 +269,11 @@ def _parser() -> argparse.ArgumentParser:
     semantic_parser.add_argument(
         "--top-k", type=int, default=5, help="antal träffar (standard 5)",
     )
+    ask_parser = subparsers.add_parser(
+        "ask", help="svara med citat ur chunkar som användaren får se",
+    )
+    ask_parser.add_argument("--user", required=True, help="användarnamn")
+    ask_parser.add_argument("--query", required=True, help="fråga")
     subparsers.add_parser(
         "eval", help="mät hämtningen med frågorna i data/eval.json",
     )
@@ -258,6 +296,8 @@ def main() -> None:
         _embed(data)
     elif args.command == "semantic":
         _semantic(data, args.user, args.query, args.top_k)
+    elif args.command == "ask":
+        _ask(data, args.user, args.query)
     elif args.command == "eval":
         _eval(data)
     else:

@@ -22,14 +22,17 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "documents.json"
 EVAL_FILE = ROOT / "data" / "eval.json"
 KEY_PREFIX = "sk-proj-"
+ANTHROPIC_KEY_PREFIX = "sk-ant-"
 API_KEY = KEY_PREFIX + "QQQQqqqqXXXXxxxxZZZZzzzzWWWWwwww" * 5
 DOTENV_KEY = KEY_PREFIX + "JJJJjjjjVVVVvvvvKKKKkkkkYYYYyyyy" * 5
+ANTHROPIC_KEY = ANTHROPIC_KEY_PREFIX + "GGGGggggHHHHhhhhMMMMmmmmPPPPpppp" * 5
+DOTENV_ANTHROPIC_KEY = ANTHROPIC_KEY_PREFIX + "RRRRrrrrSSSSssssTTTTttttNNNNnnnn" * 5
 FRAGMENT = 3
 FAKE_DIMENSIONS = 8
 
 
 def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:
-    secret = key.removeprefix(KEY_PREFIX)
+    secret = key.removeprefix(KEY_PREFIX).removeprefix(ANTHROPIC_KEY_PREFIX)
     fragments = {
         secret[start : start + FRAGMENT]
         for start in range(len(secret) - FRAGMENT + 1)
@@ -70,9 +73,15 @@ class FakeOpenAI:
 
 
 def embedding_response(texts: list[str], *, reverse: bool = False) -> httpx.Response:
+    return vector_response([fake_vector(text) for text in texts], reverse=reverse)
+
+
+def vector_response(
+    vectors: list[list[float]], *, reverse: bool = False,
+) -> httpx.Response:
     data = [
-        {"index": position, "embedding": fake_vector(text)}
-        for position, text in enumerate(texts)
+        {"index": position, "embedding": vector}
+        for position, vector in enumerate(vectors)
     ]
     if reverse:
         data.reverse()
@@ -96,6 +105,22 @@ def answered(**changes: object) -> httpx.Response:
     return httpx.Response(200, json=message(**changes))
 
 
+def excerpts_text(*excerpts: tuple[str, str]) -> str:
+    listed = [{"chunk_id": chunk_id, "quote": quote} for chunk_id, quote in excerpts]
+    return json.dumps({"excerpts": listed}, ensure_ascii=False)
+
+
+def sent_parts(request: httpx.Request) -> list[dict[str, str]]:
+    [sent] = json.loads(request.content)["messages"]
+    return [json.loads(block["text"]) for block in sent["content"]]
+
+
+def quote_the_first_chunk(request: httpx.Request) -> httpx.Response:
+    chunk = sent_parts(request)[1]
+    text = excerpts_text((chunk["chunk_id"], chunk["text"]))
+    return answered(content=[text_block(text)])
+
+
 @dataclass
 class FakeAnthropic:
     answers: list[httpx.Response | Exception] = field(
@@ -106,7 +131,9 @@ class FakeAnthropic:
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        answer = self.answers.pop(0) if self.answers else answered()
+        answer = (
+            self.answers.pop(0) if self.answers else quote_the_first_chunk(request)
+        )
         if isinstance(answer, Exception):
             raise answer
         if answer.is_stream_consumed:
@@ -201,6 +228,7 @@ def anthropic(monkeypatch: pytest.MonkeyPatch) -> FakeAnthropic:
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
     monkeypatch.setattr("time.sleep", fake.sleeps.append)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     return fake
 
 
@@ -217,7 +245,10 @@ def dotenv_key(
     openai: FakeOpenAI,
 ) -> DotenvKey:
     env_file = tmp_path / ".env"
-    env_file.write_text(f"OPENAI_API_KEY={DOTENV_KEY}\n", encoding="utf-8")
+    env_file.write_text(
+        f"OPENAI_API_KEY={DOTENV_KEY}\nANTHROPIC_API_KEY={DOTENV_ANTHROPIC_KEY}\n",
+        encoding="utf-8",
+    )
     real = dotenv.load_dotenv
     paths: list[str | Path | None] = []
 

@@ -37,10 +37,11 @@ source_modules = ["permission_aware_rag"]
 forbidden_modules = ["check_leaks", "main", "scripts", "tests"]
 
 [[tool.importlinter.contracts]]
-name = "The package layers run from retrieval, report and evaluation down to models and console"
+name = "The package layers run from answer down to models and console"
 type = "layers"
 containers = ["permission_aware_rag"]
 layers = [
+    "answer",
     "retrieval | report | evaluation",
     "chunking | embeddings | llm",
     "models | console",

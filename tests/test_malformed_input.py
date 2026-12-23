@@ -11,6 +11,8 @@ import pytest
 from tests.conftest import DATA_FILE, EVAL_FILE, ROOT, load_data
 lazy from tests.conftest import FakeOpenAI, Run, ScriptRunner
 
+pytestmark = pytest.mark.usefixtures("anthropic")
+
 DOCUMENTS = "data/documents.json"
 CACHE = ".cache/embeddings.json"
 LEAK_CHECK = "check_leaks.py"
@@ -20,13 +22,16 @@ MAIN_ARGUMENTS = {
     "search": ["search", *AS_A_USER],
     "embed": ["embed"],
     "semantic": ["semantic", *AS_A_USER],
+    "ask": ["ask", *AS_A_USER],
     "eval": ["eval"],
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
-CRASH_ON_USERS = {"report", "search", "semantic", "eval", LEAK_CHECK}
-CRASH_ON_THE_CACHE = {"embed", "semantic", "eval", LEAK_CHECK}
+CRASH_ON_USERS = {"report", "search", "semantic", "ask", "eval", LEAK_CHECK}
+CRASH_ON_THE_CACHE = {"embed", "semantic", "ask", "eval", LEAK_CHECK}
 CRASH_ON_THE_KEY = {"semantic", "eval", LEAK_CHECK}
-CRASH_ON_THE_FILE = {"report", "search", "embed", "semantic", "eval", LEAK_CHECK}
+CRASH_ON_THE_FILE = {
+    "report", "search", "embed", "semantic", "ask", "eval", LEAK_CHECK,
+}
 
 DATA = load_data()
 REAL_HTTPX_POST = httpx.post
@@ -98,7 +103,7 @@ def a_key_outside_ascii(app: App) -> None:
 
 INPUTS = {
     "an-empty-object": MalformedInput(
-        documents({}), {"report", "search", "semantic", LEAK_CHECK},
+        documents({}), {"report", "search", "semantic", "ask", LEAK_CHECK},
     ),
     "null-allowed-groups": MalformedInput(
         documents(
