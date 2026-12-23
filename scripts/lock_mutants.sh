@@ -184,7 +184,7 @@ apply_mutant() {
         printf 'mutant matches %s more than once: %s\n' "$file" "$old" >&2
         return 1
     fi
-    printf '%s' "${text/"$old"/"$new"}" > "$tree/$file"
+    printf '%s' "${text%%"$old"*}$new$rest" > "$tree/$file"
 }
 
 run_tests() {
@@ -248,7 +248,7 @@ for position in "${!sides[@]}"; do
 done
 printf '%s\n' "$header"
 failed=0
-last="${sides[-1]}"
+last="${sides[${#sides[@]} - 1]}"
 for index in "${!mutants[@]}"; do
     row="${mutants[$index]%%|*}"
     for side in "${sides[@]}"; do
