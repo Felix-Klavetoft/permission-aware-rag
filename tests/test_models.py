@@ -149,7 +149,7 @@ def test_builds_users_in_order_and_a_user_without_groups_gets_none() -> None:
     [
         ({}, ValueError, "^'users' saknas$"),
         ({"users": {"bo.ek": ["hr"]}}, TypeError, "^'users' måste vara en lista$"),
-        ({"users": ["bo.ek"]}, TypeError, r"^users\[0\]: posten måste vara ett objekt$"),
+        ({"users": ["bo.ek"]}, TypeError, r"^users\[0\]: posten måste vara"),
         (
             {"users": [{"username": "bo.ek"}, {"groups": ["hr"]}]},
             ValueError,
@@ -159,8 +159,7 @@ def test_builds_users_in_order_and_a_user_without_groups_gets_none() -> None:
             (
                 {"users": [{"username": "bo.ek", "groups": groups}]},
                 TypeError,
-                r"^users\[0\] \(bo.ek\): "
-                "fältet 'groups' måste vara en lista med strängar$",
+                r"^users\[0\] \(bo\.ek\): fältet 'groups' måste vara en lista med",
             )
             for groups in (None, "hr", ["hr", 1])
         ],

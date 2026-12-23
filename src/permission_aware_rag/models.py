@@ -30,6 +30,12 @@ class Chunk:
 
 
 @dataclass(slots=True, kw_only=True)
+class User:
+    username: str
+    groups: list[str]
+
+
+@dataclass(slots=True, kw_only=True)
 class EvalCase:
     case_id: str
     query: str
@@ -94,6 +100,16 @@ def _optional_str(record: Record, key: str, where: str) -> str | None:
     return value
 
 
+def _groups(record: Record, key: str, where: str) -> list[str]:
+    groups = record.get(key, [])
+    if not isinstance(groups, list) or not all(
+        isinstance(group, str) for group in cast("list[object]", groups)
+    ):
+        msg = f"{where}: fältet '{key}' måste vara en lista med strängar"
+        raise TypeError(msg)
+    return list(cast("list[str]", groups))
+
+
 def _document_from_record(raw: object, position: int) -> Document:
     where = f"documents[{position}]"
     record = _required_object(raw, f"{where}: posten")
@@ -101,13 +117,7 @@ def _document_from_record(raw: object, position: int) -> Document:
     doc_id = _required_str(record, "id", where)
     where = f"{where} ({doc_id})"
 
-    allowed_groups = record.get("allowed_groups", [])
-    if not isinstance(allowed_groups, list) or not all(
-        isinstance(group, str) for group in cast("list[object]", allowed_groups)
-    ):
-        msg = f"{where}: fältet 'allowed_groups' måste vara en lista med strängar"
-        raise TypeError(msg)
-
+    allowed_groups = _groups(record, "allowed_groups", where)
     size_kb = _required_int(record, "size_kb", where)
 
     return Document(
@@ -116,7 +126,7 @@ def _document_from_record(raw: object, position: int) -> Document:
         department=_required_str(record, "department", where),
         classification=_optional_str(record, "classification", where),
         owner=_required_str(record, "owner", where),
-        allowed_groups=list(cast("list[str]", allowed_groups)),
+        allowed_groups=allowed_groups,
         last_modified=_optional_str(record, "last_modified", where),
         size_kb=size_kb,
         text=_required_str(record, "text", where),
@@ -127,6 +137,22 @@ def load_documents(data: Mapping[str, Any]) -> list[Document]:
     return [
         _document_from_record(record, position)
         for position, record in enumerate(_required_list(data, "documents"))
+    ]
+
+
+def _user_from_record(raw: object, position: int) -> User:
+    where = f"users[{position}]"
+    record = _required_object(raw, f"{where}: posten")
+    username = _required_str(record, "username", where)
+    return User(
+        username=username, groups=_groups(record, "groups", f"{where} ({username})"),
+    )
+
+
+def load_users(data: Mapping[str, Any]) -> list[User]:
+    return [
+        _user_from_record(record, position)
+        for position, record in enumerate(_required_list(data, "users"))
     ]
 
 

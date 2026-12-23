@@ -173,7 +173,10 @@ def load_cache(path: Path) -> Cache:
         return {}
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
+    except OSError as error:
+        msg = f"cachen '{path}' kunde inte läsas"
+        raise EmbeddingError(msg) from error
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(stored, dict):
         return {}

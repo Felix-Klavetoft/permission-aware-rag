@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, NoReturn
+from typing import NoReturn, cast
 
 from dotenv import load_dotenv
 
@@ -29,6 +29,7 @@ from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
     load_documents,
+    load_users,
     read_eval_cases,
 )
 from permission_aware_rag.report import Data, build_report
@@ -39,7 +40,7 @@ from permission_aware_rag.retrieval import (
     semantic_search,
 )
 lazy from permission_aware_rag.embeddings import Vector
-lazy from permission_aware_rag.models import Chunk, Document, EvalCase
+lazy from permission_aware_rag.models import Chunk, Document, EvalCase, User
 lazy from permission_aware_rag.retrieval import Index
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
@@ -49,21 +50,25 @@ EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
 def load_json_file(file_path: str) -> Data | None:
     try:
         with Path(file_path).open(encoding="utf-8") as file:
-            return json.load(file)
+            data = json.load(file)
     except FileNotFoundError:
         write_line(f"Filen '{file_path}' hittades inte.", sys.stderr)
-        return None
-    except OSError:
-        write_line(f"Filen '{file_path}' kunde inte läsas.", sys.stderr)
         return None
     except (json.JSONDecodeError, UnicodeDecodeError):
         write_line(f"Filen '{file_path}' är inte en giltig JSON-fil.", sys.stderr)
         return None
+    except (OSError, ValueError, RecursionError):
+        write_line(f"Filen '{file_path}' kunde inte läsas.", sys.stderr)
+        return None
+    if not isinstance(data, dict):
+        write_line(f"Filen '{file_path}' har inte ett JSON-objekt överst.", sys.stderr)
+        return None
+    return cast("Data", data)
 
 
-def find_user(users: list[dict[str, Any]], username: str) -> dict[str, Any] | None:
+def find_user(users: list[User], username: str) -> User | None:
     for user in users:
-        if user.get("username") == username:
+        if user.username == username:
             return user
     return None
 
@@ -73,8 +78,15 @@ def _fail(message: str, code: int = 1) -> NoReturn:
     sys.exit(code)
 
 
-def _user_or_exit(data: Data, username: str) -> dict[str, Any]:
-    user = find_user(data["users"], username)
+def _users_or_exit(data: Data) -> list[User]:
+    try:
+        return load_users(data)
+    except (ValueError, TypeError) as error:
+        _fail(f"Användarna kunde inte läsas: {error}")
+
+
+def _user_or_exit(data: Data, username: str) -> User:
+    user = find_user(_users_or_exit(data), username)
     if user is None:
         _fail(f"Okänd användare: {username}")
     return user
@@ -102,7 +114,7 @@ def _chunks_or_exit(data: Data) -> list[Chunk]:
 def _search(data: Data, username: str, query: str) -> None:
     user = _user_or_exit(data, username)
     chunks = _chunks_or_exit(data)
-    results = search_for_user(chunks, user.get("groups", []), query)
+    results = search_for_user(chunks, user.groups, query)
     for chunk in results:
         write_line(f"{chunk.chunk_id}")
     write_line(f"{len(results)} träffar")
@@ -142,7 +154,7 @@ def _index_and_query_vector_or_exit(
 
 
 def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
-    groups = _user_or_exit(data, username).get("groups", [])
+    groups = _user_or_exit(data, username).groups
     api_key = _api_key_or_exit("OPENAI_API_KEY")
     chunks = _chunks_or_exit(data)
     index, query_vector = _index_and_query_vector_or_exit(
@@ -157,7 +169,7 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
 
 
 def _ask(data: Data, username: str, query: str) -> None:
-    groups = _user_or_exit(data, username).get("groups", [])
+    groups = _user_or_exit(data, username).groups
     openai_key = _api_key_or_exit("OPENAI_API_KEY")
     anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY")
     chunks = _chunks_or_exit(data)
@@ -218,7 +230,7 @@ def _eval_cases_or_exit(
 def _eval(data: Data) -> None:
     api_key = _api_key_or_exit("OPENAI_API_KEY")
     documents = _documents_or_exit(data)
-    groups_per_user = [user.get("groups", []) for user in data["users"]]
+    groups_per_user = [user.groups for user in _users_or_exit(data)]
     cases = _eval_cases_or_exit(documents, groups_per_user)
     chunks = chunk_all(documents)
     try:
