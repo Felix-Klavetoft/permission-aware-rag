@@ -54,7 +54,8 @@ record() {
     local code=0
     (cd "$cwd" && "$@") > "$out/stdout" 2> "$out/stderr" || code=$?
     printf '%s\n' "$code" > "$out/exit"
-    sed -i "s|$app|<APP>|g; s|$work/$side|<SIDE>|g; s|$work/out/$side|<OUT>|g; s|$work|<WORK>|g; s|$python_home|<PYTHON>|g; s|$repo|<REPO>|g; s|, line [0-9]*,|, line N,|g" "$out/argv" "$out/stdout" "$out/stderr"
+    sed -i.bak "s|$app|<APP>|g; s|$work/$side|<SIDE>|g; s|$work/out/$side|<OUT>|g; s|$work|<WORK>|g; s|$python_home|<PYTHON>|g; s|$repo|<REPO>|g; s|, line [0-9]*,|, line N,|g" "$out/argv" "$out/stdout" "$out/stderr"
+    rm "$out/argv.bak" "$out/stdout.bak" "$out/stderr.bak"
 }
 
 manifest() {
