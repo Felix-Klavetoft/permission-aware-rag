@@ -1,11 +1,13 @@
 import json
 import logging
 import re
+import runpy
 import traceback
 from dataclasses import dataclass, field
 from functools import partial
 from typing import override
 lazy from collections.abc import Callable
+lazy from pathlib import Path
 
 import httpcore
 import pytest
@@ -106,6 +108,7 @@ def network(monkeypatch: pytest.MonkeyPatch) -> Network:
 
     monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
     monkeypatch.setattr("time.sleep", no_sleep)
+    monkeypatch.setenv("no_proxy", "*")
     return network
 
 
@@ -116,7 +119,7 @@ class Shown:
 
     def places_with_secrets(self, error: Exception) -> set[str]:
         texts = (
-            "".join(traceback.format_exception(error)),
+            "".join(traceback.format_exception(error, limit=0)),
             "".join(self.capsys.readouterr()),
             self.caplog.text,
         )
@@ -202,6 +205,36 @@ def test_a_key_that_cannot_be_a_header_is_not_shown(
         client.call(API_KEY + ending)
 
     assert place not in shown.places_with_secrets(caught.value)
+
+
+@pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)
+def test_the_fake_network_ignores_the_proxy_of_the_computer(
+    monkeypatch: pytest.MonkeyPatch, network: Network, client: Client,
+) -> None:
+    monkeypatch.setenv("https_proxy", "http://proxy.example:8080")
+    network.answers.append(http(200, client.answer))
+
+    client.call(API_KEY)
+
+    assert [connection.host for connection in network.connections] == [client.host]
+
+
+@pytest.mark.parametrize(
+    ("message", "places"),
+    [("", set[str]()), (API_KEY, {"traceback"})],
+    ids=["path", "key"],
+)
+def test_a_traceback_is_searched_for_the_key_but_not_its_file_paths(
+    tmp_path: Path, shown: Shown, message: str, places: set[str],
+) -> None:
+    script = tmp_path / "www" / "app.py"
+    script.parent.mkdir()
+    script.write_text("raise RuntimeError(message)", encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as caught:
+        runpy.run_path(str(script), {"message": message})
+
+    assert shown.places_with_secrets(caught.value) == places
 
 
 def test_every_module_that_uses_httpx_is_a_client_here() -> None:
