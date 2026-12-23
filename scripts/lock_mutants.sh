@@ -48,6 +48,11 @@ mutants=(
     "key-stripped-on-retry|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if attempt == 1 else {\"Authorization\": f\"Bearer {api_key.strip()}\"},"
     "wrong-host-after-timeout|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if last_failure != \"ReadTimeout\" else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
     "key-changed-after-timeout|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if last_failure != \"ReadTimeout\" else {\"Authorization\": f\"Bearer {api_key[:-1]}\"},"
+    "wrong-host-after-429|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if \"429\" not in str(last_failure) else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
+    "key-dropped-after-429|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if \"429\" not in str(last_failure) else {},"
+    "body-in-traceback|$E|fel form ({error.error_count()} fel)\"
+        raise EmbeddingError(msg) from None|fel form ({error.error_count()} fel)\"
+        raise EmbeddingError(msg)"
     "key-stripped-in-main|$M|    api_key = os.environ.get(name)|    api_key = (os.environ.get(name) or \"\").strip()"
     "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
@@ -191,6 +196,7 @@ mutants=(
     "llm-key-in-give-up|$L|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
     "llm-body-in-failure|$L|    failure = f\"status {response.status_code}\"|    failure = f\"status {response.status_code} {body}\""
     "llm-body-in-wrong-shape|$L|raise _wrong_shape(response) from None|raise LLMError(f\"{_wrong_shape(response)} {body}\") from None"
+    "llm-body-in-traceback|$L|raise _wrong_shape(response) from None|raise _wrong_shape(response)"
     "llm-transport-error-shown|$L|        except httpx.RequestError:
             last_failure = \"transportfel\"|        except httpx.RequestError as error:
             last_failure = str(error)"
