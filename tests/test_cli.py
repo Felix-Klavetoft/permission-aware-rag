@@ -708,12 +708,8 @@ def test_a_key_in_the_error_code_stays_out_of_every_retry(
 
 @pytest.mark.parametrize("api_command", API_COMMANDS, indirect=True)
 def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
-    openai: FakeOpenAI,
-    run_script: ScriptRunner,
-    monkeypatch: pytest.MonkeyPatch,
-    api_command: list[str],
+    openai: FakeOpenAI, run_script: ScriptRunner, api_command: list[str],
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
     openai.responses.extend(
         [httpx.Response(500, json={}), httpx.ConnectError("refused")],
     )
@@ -725,8 +721,26 @@ def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
     assert {
         (request["url"], request["headers"]["Authorization"])
         for request in openai.requests
-    } == {("https://api.openai.com/v1/embeddings", f"Bearer  {API_KEY} ")}
+    } == {("https://api.openai.com/v1/embeddings", f"Bearer {API_KEY}")}
     assert "försök 2/3 misslyckades: ConnectError" in result.out + result.err
+    assert key_fragments_in(result.shown) == []
+
+
+@pytest.mark.parametrize("api_command", API_COMMANDS, indirect=True)
+def test_spaces_around_the_key_for_openai_are_refused_and_not_stripped(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    api_command: list[str],
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", f" {API_KEY} ")
+
+    result = run_script(*api_command)
+
+    message = "misslyckades: nyckeln är tom eller har otillåtna tecken\n"
+    assert (result.code, openai.requests) == (1, [])
+    assert (result.out + result.err).endswith(message)
+    assert (result.out + result.err).count("\n") == 1
     assert key_fragments_in(result.shown) == []
 
 

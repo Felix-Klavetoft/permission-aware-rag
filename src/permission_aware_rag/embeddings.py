@@ -29,6 +29,7 @@ HTTP_BAD_REQUEST = 400
 HTTP_TOO_MANY_REQUESTS = 429
 HTTP_SERVER_ERROR = 500
 ERROR_CODE_SHAPE = re.compile(r"[a-z0-9_]{1,64}")
+KEY_SHAPE = re.compile(r"[!-~]+")
 HIDDEN_CODE = "dold"
 
 PERMANENT_429_CODES = {
@@ -132,6 +133,9 @@ def embed_texts(
     max_attempts: int = 3,
     timeout: float = 30.0,
 ) -> tuple[list[Vector], int]:
+    if not KEY_SHAPE.fullmatch(api_key):
+        msg = "nyckeln är tom eller har otillåtna tecken"
+        raise EmbeddingError(msg)
     headers = {"Authorization": f"Bearer {api_key}"}
     body = {"model": model, "input": list(texts)}
     last_failure = None
