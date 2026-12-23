@@ -169,15 +169,13 @@ def cache_key(text: str, model: str = EMBEDDING_MODEL) -> str:
 
 
 def load_cache(path: Path) -> Cache:
-    if not path.exists():
-        return {}
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, RecursionError):
+        return {}
     except OSError as error:
         msg = f"cachen '{path}' kunde inte läsas"
         raise EmbeddingError(msg) from error
-    except (ValueError, RecursionError):
-        return {}
     if not isinstance(stored, dict):
         return {}
     rankable = TypeAdapter[Vector](RankableVector)
