@@ -25,7 +25,7 @@ $ uv run python main.py data/documents.json search --user ny.anstalld --query bu
 
 1. The program splits each document into chunks of at most 600 characters. Each chunk keeps its document's list of allowed groups.
 2. It drops every chunk that shares no group with the user.
-3. It sends the question to OpenAI and gets a vector back. It compares that vector with the vectors of the chunks that are left, and keeps at most 3 with a similarity above 0.50.
+3. It sends the question to OpenAI and gets a vector back, a list of numbers that stands for the meaning of the text. It compares that vector with the vectors of the chunks that are left, and keeps at most 3 with a similarity above 0.50.
 4. If no chunk is left, it prints `Inget underlag för frågan` ("No support for the question") and does not call Claude.
 5. Otherwise it sends the question and those chunks to Claude, which picks quotes that answer the question.
 6. It checks that each quote is verbatim in the chunk that Claude names. If one check fails, it rejects the whole answer.
@@ -33,7 +33,7 @@ $ uv run python main.py data/documents.json search --user ny.anstalld --query bu
 ## Why access is checked before the search
 
 - **Claude never gets text from a document that the user may not see.** The program does not have to trust a prompt to keep the text secret. [`tests/test_ask_command.py`](tests/test_ask_command.py) reads the requests that would go to Claude and compares them with the access lists.
-- **Hidden documents do not take the place of visible ones.** If the filter ran last, hidden chunks would fill places among the best hits and then be removed. The number of hits would depend on documents that the user may not see. The external auditor's 10 best hits for "Kvartalsrapport Q3 2026" ("Quarterly report Q3 2026") are 6 with the filter first and 3 with the filter last. Those 6 are all the chunks that the auditor may see.
+- **Hidden documents do not take the place of visible ones.** If the filter ran last, hidden chunks would fill places among the best hits and then be removed. The number of hits would depend on documents that the user may not see. In a test, the external auditor asked for the 10 best hits for "Kvartalsrapport Q3 2026" ("Quarterly report Q3 2026"). With the filter first, the auditor got 6 hits, which is every chunk they may see. With the filter last, hidden chunks took 7 of the 10 places, and 3 hits were left.
 - **A document without allowed groups is closed.** No user can find DOC-019, which has an empty list.
 
 The filter is `visible_chunks` in [`retrieval.py`](src/permission_aware_rag/retrieval.py). Text search and vector search both start with it.
@@ -58,11 +58,13 @@ Then write your own `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in `.env`. Git igno
 
 ## Commands
 
-Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the person who runs the demo, and are not limited to what one user may see.
+Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the person who runs the demo, and are not limited to what one user may see. `eval` and `check_leaks.py` work only with the demo data.
+
+In the table, `search`, `embed`, `semantic`, `ask`, and `eval` stand for `uv run python main.py data/documents.json` followed by that word. The sections below have the full commands.
 
 | Command | What it does | Calls |
 | --- | --- | --- |
-| `main.py <file>` | reports faults in the documents and their access lists | nothing |
+| no word | reports faults in the documents and their access lists | nothing |
 | `search` | finds a text in the chunks that a user may see | nothing |
 | `embed` | makes a vector of every chunk, for the commands below | OpenAI |
 | `semantic` | ranks the chunks that a user may see by similarity to a question | OpenAI |
@@ -90,7 +92,7 @@ These are the users in `data/documents.json`:
 uv run python main.py data/documents.json
 ```
 
-The report lists documents that are shared too widely, classifications that are missing or unknown, empty access lists, unknown groups, duplicate IDs, and invalid dates. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The demo data has such faults, and they are meant to stay.
+The report lists documents that are shared too widely, classifications that are missing or unknown, empty access lists, unknown groups, duplicate IDs, and invalid dates. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The demo data has such faults, and they are meant to stay.
 
 ### Search for a text
 
@@ -108,7 +110,7 @@ The output is one chunk ID per line and then the number of hits. In `DOC-006-p5-
 uv run python main.py data/documents.json embed
 ```
 
-Run it once before the commands below. It saves the 90 vectors in `.cache/embeddings.json`, and a second run on the same documents sends nothing. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
+Run it once before the commands below. Without it, they stop with `Kör embed först` ("Run embed first"). It saves the 90 vectors in `.cache/embeddings.json`, and a second run on the same documents sends nothing. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
 
 ### Rank by similarity
 
@@ -116,7 +118,7 @@ Run it once before the commands below. It saves the 90 vectors in `.cache/embedd
 uv run python main.py data/documents.json semantic --user per.vall --query "Vad räknar bolaget med att lägga på bränsle nästa år?" --top-k 3
 ```
 
-The question means "What does the company expect to spend on fuel next year?" Each line has the similarity, the chunk ID, and the first 80 characters of the chunk. `--top-k` is the highest number of hits, and the default is 5.
+The question means "What does the company expect to spend on fuel next year?" Each line has the similarity, the chunk ID, and the first 80 characters of the chunk. The last line is the number of hits. `--top-k` is the highest number of hits, and the default is 5. `semantic` does not use the limit of 0.50.
 
 ### Ask a question
 
@@ -133,7 +135,9 @@ Tokens: <number> in, <number> ut
 
 Ask the same question as `--user revisor.extern`, who may not see the document about holidays, and the output is `Inget underlag för frågan`.
 
-`ask` exits with 0 for an answer and for `Inget underlag för frågan`. It exits with 2 when it rejects Claude's answer, for example because Claude found no quote, and when an argument is missing. It exits with 1 for other errors, such as an unknown user or a missing key.
+If the output is `Svaret från modellen avvisades` ("The answer from the model was rejected") and a list of possible reasons, Claude's answer did not pass the check. That also happens when the chunks are similar to the question but Claude finds no quote that answers it.
+
+`ask` exits with 0 for an answer and for `Inget underlag för frågan`. It exits with 2 for a rejected answer or a missing argument, and with 1 for other errors, such as an unknown user or a missing key.
 
 ### Measure the search and the answers
 
@@ -142,7 +146,7 @@ uv run python main.py data/documents.json eval
 uv run python main.py data/documents.json eval --answers
 ```
 
-Both ask the 30 questions in [`data/eval.json`](data/eval.json) as each of the 7 users. Each replaces its own section in [`reports/eval.md`](reports/eval.md). The run of `eval --answers` that is saved there called Claude 100 times.
+Both ask the 30 questions in [`data/eval.json`](data/eval.json) as each of the 7 users. Each replaces its own section in [`reports/eval.md`](reports/eval.md), which is in Swedish. The run of `eval --answers` that is saved there called Claude 100 times.
 
 ### Check for leaks
 
@@ -151,7 +155,16 @@ uv run python check_leaks.py
 uv run python check_leaks.py --answers --live
 ```
 
-The first command compares what each user finds with the access lists. The second does the same, and then asks the questions about documents that each user may not see, the way `ask` does. It looks for traces of those documents in Claude's answers. The run on 2026-12-23 called Claude 18 times. Both print one line per user, `OK` or `FEL` ("fault"), and exit with 1 when they find a leak.
+The first command compares what each user finds with the access lists, and prints one line per user, `OK` or `FEL` ("fault").
+
+The second does the same first. If all is well, it asks Claude about documents that the user may not see, and prints one more line per user. It asks in two ways:
+
+- It asks every such question the way `ask` does. On 2026-12-23 that gave 11 calls to Claude, because the limit of 0.50 stopped the other 96 questions.
+- It asks one question per user without the limit, so that Claude always gets the most similar chunk that the user may see. That gave 7 more calls.
+
+A leak is a chunk ID or a marker of a hidden document in Claude's answer. Each document in the demo data has its own marker, `NV-01` to `NV-30`.
+
+Both commands exit with 0 only when every check passes.
 
 ## Measured results
 
@@ -164,9 +177,11 @@ The 30 questions asked as 7 users give 210 cases. Each question is about one doc
 | The user may see the document | the answer passes and quotes that document | 0.825 |
 | The user may not see the document | `ask` says `Inget underlag för frågan` | 0.897 |
 
+The shares in the first three rows are of all 103 cases. In 14 of them the search found nothing above 0.50, so Claude was not called. Of Claude's 89 answers, 87 passed the check and 85 also quoted the document.
+
 `check_leaks.py` finds no leak for any of the 7 users. The run with `--answers --live` on 2026-12-23 found none in Claude's 18 answers.
 
-The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks:
+The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks. The last column is not about leaks. When the user may not see the document, a hit is another document, one that the user may see.
 
 | Similarity above | Finds the document when the user may see it | Finds nothing when the user may not |
 | ---: | ---: | ---: |
@@ -176,15 +191,13 @@ The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks
 | 0.55 | 0.689 | 1.000 |
 | 0.60 | 0.311 | 1.000 |
 
-When the user may not see the document, a hit is not a leak. It is another document, one that the user may see.
-
 ### What the results do not show
 
 - **Whether an answer is right.** The check shows that a quote is in the document. Nobody has measured how often the quotes answer the question.
 - **How it works on other questions or documents.** The limits of 3 chunks and 0.50 were chosen on the same 30 questions that they are measured on. The documents are short, made up, and in Swedish.
 - **How it works for documents that few may see.** 13 of the 30 documents are open to all employees. They make up 78 of the 103 cases where the user may see the document.
 - **How much Claude's answers vary.** The answers were measured once. One case changes a share by about 0.01.
-- **That Claude never leaks when it quotes.** 17 of the 18 answers in the leak check were empty lists, so the run says little about answers with quotes.
+- **That Claude never leaks when it quotes.** 17 of the 18 answers in the leak check were empty lists, so the run says little about answers with quotes. The check also misses hidden text without a marker or a chunk ID in an answer that `ask` would reject. `ask` never prints such an answer.
 - **The same numbers every time.** The vectors can differ a little each time OpenAI makes them. Of 12 new runs of `eval` on 2026-12-23, 11 gave the same table. One gave 0.514 instead of 0.523 for 0.45, which is one case.
 
 ## What the demo leaves out
