@@ -236,6 +236,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** `llm` ligger sedan 2026-12-22 bredvid `chunking` och `embeddings`, se "LLM-klienten" nedan.
 
+**Senare:** `answer` ligger sedan 2026-12-23 överst, över `retrieval`, `report` och `evaluation`, se "`ask` svarar bara med kontrollerade citat" nedan.
+
 ## 2026-12-19: En fil som inte går att läsa ger ett kort fel
 
 **Beslut:** `load_json_file` i `main.py` fångar varje `OSError` från filen, inte bara `FileNotFoundError`, och skriver då `Filen '<sökväg>' kunde inte läsas.` på stderr med exit 1. En fil som inte är UTF-8 räknas som ogiltig JSON.
@@ -339,6 +341,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** sju körningar av `eval` mot riktiga OpenAI, fem med en cache och två efter att `embed` hade byggt om den, gav samma `reports/eval.md`. Ett fristående skript som inte importerar paketet räknade fram samma 15 rader och samma par. Körningarna gjordes i en isolerad kopia, och bara `reports/eval.md` sparades. `embed` kördes i samma kopia och gav 90 nya vektorer med 1 536 tal, och sedan 90 träffar i cachen. Reglerna prövas i `tests/test_evaluation.py`, och kommandot med valda vektorer i `tests/test_eval_command.py`. `test_a_failed_write_leaves_only_the_last_measurement` där och `test_a_failed_write_leaves_only_the_last_report` i `tests/test_cli.py` avbryter skrivningen efter fem tecken. `test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time` och `test_two_reports_at_the_same_time_both_succeed` låter två körningar överlappa. Mutanterna med `eval` i namnet i `scripts/lock_mutants.sh` låser nyckeln, cachens plats och exit-koderna.
 
+**Senare:** `ask` använder paret sedan 2026-12-23. `TOP_K` och `THRESHOLD` ligger i `answer.py`, se "`ask` svarar bara med kontrollerade citat" nedan.
+
 ## 2026-12-22: LLM-klienten
 
 **Beslut:** `create_message` i `src/permission_aware_rag/llm.py` skickar ett anrop till Anthropics Messages API med httpx. Den tar instruktionerna, en lista med texter och nyckeln. Instruktionerna skickas i `system`. Varje text blir ett eget textblock i ett enda meddelande från användaren, så att `ask` kan skicka frågan och chunkarna var för sig. Tillbaka kommer texten, `stop_reason` och antalet tokens. Inget kommando använder klienten förrän `ask` byggs.
@@ -378,3 +382,34 @@ En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd.
 **Alternativ:** dela omförsöken med `embeddings.py`. Valdes bort, eftersom reglerna skiljer sig åt: OpenAI-klienten har andra koder för utgiftstak, skriver ut felkoden och läser varken `retry-after` eller `x-should-retry`.
 
 **Kontroll:** `tests/test_llm.py` stubbar httpx transport, så testerna ser det anrop som skulle ha skickats: adressen, nyckeln, API-versionen och hela innehållet. En tillfällig 429, en 429 för utgiftstak och `x-should-retry: false` prövas var för sig. Två tester låter httpcore köra och stubbar nätverket under det, eftersom det är httpcore som loggar en otillåten nyckel. Mutanterna med `llm-` i namnet i `scripts/lock_mutants.sh` låser att nyckeln inte syns och att den går oförändrad till rätt värd, också vid omförsök. Den 2026-12-22 kördes klienten också mot en server på den egna datorn, och mot `api.anthropic.com` med en påhittad nyckel. Den har inte körts med en riktig nyckel.
+
+**Senare:** sedan 2026-12-23 använder `ask` klienten. `create_message` tar också ett JSON-schema för svaret och skickar det i `output_config.format`, se "`ask` svarar bara med kontrollerade citat" nedan.
+
+## 2026-12-23: `ask` svarar bara med kontrollerade citat
+
+**Beslut:** `main.py <fil> ask --user <namn> --query <fråga>` svarar med ordagranna citat ur chunkar som användaren får se. Efter varje citat står dess `chunk_id`, och sist står antalet tokens. Ingen annan text från modellen skrivs ut. Koden ligger i `src/permission_aware_rag/answer.py`, i ett eget lager överst i paketet.
+
+**Underlaget:** `ask` söker som `semantic`, i de chunkar som användaren får se och med vektorerna i cachen. Högst 3 träffar med en likhet större än 0,50 går vidare, enligt "Hämtningen är mätt". Blir ingen kvar skrivs `Inget underlag för frågan` med exit 0, och Claude anropas inte.
+
+**Anropet:** instruktionerna ligger i `system`. Frågan och varje chunk är var sitt textblock med ett JSON-objekt i. JSON skyddar citattecken och radbrytningar, så text i en chunk kan inte se ut som en egen chunk. Av varje chunk skickas bara `chunk_id` och texten, inte titel, avdelning eller ägare.
+
+**Formatet:** svaret är en lista med utdrag, vart och ett med `chunk_id` och `quote`. Schemat skickas i `output_config.format`, så att API:et håller modellen till formatet. Utan det kan modellen lägga sin JSON i ett kodblock, och då avvisas också ett bra svar. Schemat räknas fram ur samma pydantic-modell som läser svaret. Underlag, läst 2026-12-23: [Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [Schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules) och [Handling stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+
+**Kontrollen:** hela svaret avvisas om något av det här inte stämmer:
+- `stop_reason` är `end_turn`.
+- Texten är JSON i det fasta formatet, utan andra fält.
+- Listan har minst ett utdrag. Modellen får lämna den tom när ingen chunk besvarar frågan, och då avvisas svaret.
+- Varje `chunk_id` hör till en chunk som skickades.
+- Varje citat har minst ett tecken som inte är blanksteg och finns ordagrant i just den chunken.
+
+Ett avvisat svar ger ett fast felmeddelande på stderr, tom stdout och exit 2. Meddelandet är detsamma för alla orsaker.
+
+**Vad kontrollen inte visar:** den visar varifrån citatet kommer, inte att det besvarar frågan. Ett citat på ett enda tecken godtas.
+
+**Nycklarna:** `ask` läser `OPENAI_API_KEY` och `ANTHROPIC_API_KEY` innan något skickas, och var och en går bara till sin egen leverantör. En Anthropic-nyckel med otillåtna tecken stoppas däremot först i `create_message`, efter att frågan har gått till OpenAI.
+
+**Fel:** ett misslyckat anrop till Claude ger `Anropet till Claude misslyckades: <orsak>` och exit 1. En fråga, ett dokument eller en OpenAI-nyckel som inte går att koda ger `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` och exit 1. `semantic` ger fortfarande en traceback för sådan indata. Det är ett fel som fanns före `ask` och inte rättas här.
+
+**Alternativ:** en enda funktion som lämnar ett svar eller `None`. Valdes bort, eftersom läckagetestet och mätningen behöver skilja på "inget underlag" och ett avvisat svar. I stället väljer `find_support` ut underlaget och `ask_model` frågar modellen.
+
+**Kontroll:** `tests/test_ask_command.py` kör kommandot med båda API:erna stubbade. Läckagetestet ställer för varje användare en fråga med samma vektor som var och en av de chunkar hen inte får se. Det läser det anrop som skulle ha skickats till Claude och jämför `chunk_id` och text med `allowed_groups` i dokumenten. Ett test kräver att `TOP_K` och `THRESHOLD` är paret på sista raden i `reports/eval.md`. Mutanterna med `ask` i namnet i `scripts/lock_mutants.sh` låser nycklarna, cachens plats och exit-koderna. `scripts/anthropic_stub.py` stubbar Claude för körningar utan nyckel. `ask` har inte körts med en riktig Anthropic-nyckel, så att API:et godtar schemat är inte prövat.
