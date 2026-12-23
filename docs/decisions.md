@@ -528,6 +528,19 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 
 **Remaining:** a document ID that cannot be encoded stops `eval --answers` only after the request to OpenAI, as in `ask`. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
 
-**The real Claude has not been run:** `reports/eval.md` therefore has no section "Svar" yet. On 2026-12-23 `embed`, `eval` and `eval --answers` were run against the real OpenAI in an isolated copy, with Claude stubbed. `eval` gave the same `reports/eval.md` as the one checked in. 100 of the 210 cases went on to the stub, which quoted every chunk it got. The shares were 0.864, 0.864 and 0.897. The last two are the same as in the row for `top_k` 3 and the threshold 0.50. With those vectors the share of answers that quote the target document cannot be higher than 0.864, because the document is sent to Claude only in those cases.
+**The run with a stubbed Claude:** on 2026-12-23 `embed`, `eval` and `eval --answers` were run against the real OpenAI in an isolated copy, with Claude stubbed. `eval` gave the same `reports/eval.md` as the one checked in. 100 of the 210 cases went on to the stub, which quoted every chunk it got. The shares were 0.864, 0.864 and 0.897. The last two are the same as in the row for `top_k` 3 and the threshold 0.50. With those vectors the share of answers that quote the target document cannot be higher than 0.864, because the document is sent to Claude only in those cases.
+
+**The real Claude:** on 2026-12-23 `eval --answers` was run once against the real OpenAI and the real Claude, in an isolated copy. It wrote the section "Svar" in `reports/eval.md`. The run made 100 calls to Claude, and none of them was a retry. The shares come from these counts:
+
+| Result | Visible target document | Hidden target document |
+| --- | ---: | ---: |
+| Approved, quotes the target document | 85 | 0 |
+| Approved, quotes only other documents | 2 | 1 |
+| Rejected, an empty list | 0 | 10 |
+| Rejected, excerpts that failed the check | 2 | 0 |
+| No support, Claude not called | 14 | 96 |
+| Total | 103 | 107 |
+
+Most visible cases without an approved answer never reached Claude. The threshold stopped 14 of the 16. The approved answer in a case with a hidden target document quotes another document, one that the user may see. This is one run, so it does not show how much the shares vary between runs. One case changes the first or the second share by 0.010.
 
 **Check:** `tests/test_eval_command.py` runs both modes with both APIs stubbed. One test quotes every sent chunk and requires the second and third shares to then be the same as in the row for `top_k` 3 and the threshold 0.50 in "Hämtning". `tests/test_evaluation.py` tests the shares and the replacement of sections. The mutants with `eval-answers` in the name, `eval-unreadable-saved-file-exits-zero` and `eval-unsendable-document-exits-zero` in `scripts/lock_mutants.sh` lock the keys and the exit codes.
