@@ -8,7 +8,14 @@ lazy from pathlib import Path
 import httpx
 import pytest
 
-from tests.conftest import DATA_FILE, EVAL_FILE, ROOT, load_data
+from tests.conftest import (
+    DATA_FILE,
+    EVAL_FILE,
+    LONG_NUMBER,
+    NESTED_LISTS,
+    ROOT,
+    load_data,
+)
 lazy from tests.conftest import FakeOpenAI, Run, ScriptRunner
 
 pytestmark = pytest.mark.usefixtures("anthropic")
@@ -32,8 +39,6 @@ CRASH_ON_THE_FILE = {LEAK_CHECK}
 
 DATA = load_data()
 REAL_HTTPX_POST = httpx.post
-NESTED_LISTS = "[" * 200_000 + "]" * 200_000
-LONG_NUMBER = "9" * 4301
 
 
 @dataclass
@@ -149,7 +154,6 @@ INPUTS = {
                 raises=(
                     AttributeError,
                     KeyError,
-                    OSError,
                     RecursionError,
                     TypeError,
                     ValueError,

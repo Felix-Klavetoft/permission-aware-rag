@@ -8,13 +8,12 @@ import pytest
 from tests.conftest import ANTHROPIC_KEY, DATA_FILE, ROOT, load_data
 lazy from tests.conftest import ScriptRunner
 
-STUBBED_ASK = (
+STUBBED_MAIN = (
     "scripts/openai_stub.py",
     str(ROOT / "scripts" / "anthropic_stub.py"),
     str(ROOT / "main.py"),
-    str(DATA_FILE),
-    *("ask", "--user", "per.vall", "--query"),
 )
+STUBBED_ASK = (*STUBBED_MAIN, str(DATA_FILE), "ask", "--user", "per.vall", "--query")
 
 
 @pytest.mark.usefixtures("filled_cache")
@@ -92,11 +91,10 @@ def test_the_stub_quotes_the_first_line_that_is_not_blank(
     monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     monkeypatch.setenv("REQUESTS_FILE", str(tmp_path / "requests"))
     monkeypatch.delenv("MODEL_TEXT", raising=False)
-    stubbed_main = (*STUBBED_ASK[:3], str(file))
-    run_script(*stubbed_main, "embed")
+    run_script(*STUBBED_MAIN, str(file), "embed")
 
     result = run_script(
-        *stubbed_main, "ask", "--user", "eva.lind", "--query", "semester",
+        *STUBBED_MAIN, str(file), "ask", "--user", "eva.lind", "--query", "semester",
     )
 
     assert (result.code, result.out) == expected

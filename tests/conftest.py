@@ -29,6 +29,8 @@ ANTHROPIC_KEY = ANTHROPIC_KEY_PREFIX + "GGGGggggHHHHhhhhMMMMmmmmPPPPpppp" * 5
 DOTENV_ANTHROPIC_KEY = ANTHROPIC_KEY_PREFIX + "RRRRrrrrSSSSssssTTTTttttNNNNnnnn" * 5
 FRAGMENT = 3
 FAKE_DIMENSIONS = 8
+NESTED_LISTS = "[" * 200_000 + "]" * 200_000
+LONG_NUMBER = "9" * 4301
 
 
 def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:

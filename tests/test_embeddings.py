@@ -23,6 +23,7 @@ from permission_aware_rag.embeddings import (
 from tests.conftest import (
     API_KEY,
     FAKE_DIMENSIONS,
+    NESTED_LISTS,
     FakeOpenAI,
     embedding_response,
     fake_vector,
@@ -275,7 +276,7 @@ def test_a_cache_file_the_json_reader_cannot_read_counts_as_empty(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "cache.json"
-    path.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+    path.write_text(NESTED_LISTS, encoding="utf-8")
 
     assert load_cache(path) == {}
 

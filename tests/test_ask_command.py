@@ -18,6 +18,8 @@ from tests.conftest import (
     DOTENV_ANTHROPIC_KEY,
     DOTENV_KEY,
     FAKE_DIMENSIONS,
+    LONG_NUMBER,
+    NESTED_LISTS,
     ROOT,
     answered,
     excerpts_text,
@@ -304,8 +306,8 @@ INVALID_TEXTS = {
     "invalid-quote-before-a-valid-one": VALID_TEXT.replace(
         '"quote"', '"quote": "30 dagar semester", "quote"',
     ),
-    "nested-lists": "[" * 200_000 + "]" * 200_000,
-    "a-long-number": "9" * 4301,
+    "nested-lists": NESTED_LISTS,
+    "a-long-number": LONG_NUMBER,
 }
 
 

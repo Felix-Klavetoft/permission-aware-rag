@@ -17,6 +17,8 @@ from tests.conftest import (
     DATA_FILE,
     DOTENV_KEY,
     FAKE_DIMENSIONS,
+    LONG_NUMBER,
+    NESTED_LISTS,
     ROOT,
     DotenvKey,
     FakeOpenAI,
@@ -316,8 +318,8 @@ def test_report_counts_chunks(
         (None, "hittades inte."),
         (b"{inte json", "är inte en giltig JSON-fil."),
         (b"\xff{}", "är inte en giltig JSON-fil."),
-        (b"[" * 200_000 + b"]" * 200_000, "kunde inte läsas."),
-        (b"9" * 4301, "kunde inte läsas."),
+        (NESTED_LISTS.encode(), "kunde inte läsas."),
+        (LONG_NUMBER.encode(), "kunde inte läsas."),
         (b"[]", "har inte ett JSON-objekt överst."),
     ],
     ids=["missing", "not-json", "not-utf-8", "nested-lists", "a-long-number", "a-list"],
@@ -509,11 +511,10 @@ def test_invalid_users_exit_with_one(
 
     result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
 
-    assert (result.code, result.out, result.err) == (
-        1,
-        "",
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
         "Användarna kunde inte läsas: users[0] (per.vall): "
-        "fältet 'groups' måste vara en lista med strängar\n",
+        "fältet 'groups' måste vara en lista med strängar\n"
     )
     assert openai.requests == []
 
