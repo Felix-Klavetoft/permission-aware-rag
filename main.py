@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NoReturn, cast
+lazy from collections.abc import Callable
 
 from dotenv import load_dotenv
 
@@ -20,11 +21,11 @@ from permission_aware_rag.embeddings import (
     load_cache,
 )
 from permission_aware_rag.evaluation import (
-    TITLE,
     TOP_KS,
     build_retrieval_section,
     build_trial,
     may_see_target,
+    with_section,
 )
 from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
@@ -41,7 +42,7 @@ from permission_aware_rag.retrieval import (
     semantic_search,
 )
 lazy from permission_aware_rag.answer import Answer
-lazy from permission_aware_rag.embeddings import Vector
+lazy from permission_aware_rag.embeddings import Cache, Vector
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase, User
 lazy from permission_aware_rag.retrieval import Index
 
@@ -206,13 +207,25 @@ def _ask(data: Data, username: str, query: str) -> None:
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
-def _save_report(name: str, text: str) -> None:
+def _save_report(name: str, current_text: Callable[[], str]) -> None:
     folder = Path("reports")
     folder.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=folder) as own_folder:
         unfinished = Path(own_folder) / name
-        unfinished.write_text(text, encoding="utf-8")
+        written = None
+        while written != (text := current_text()):
+            unfinished.write_text(text, encoding="utf-8")
+            written = text
         unfinished.replace(folder / name)
+
+
+def _saved_evaluation_or_exit() -> str:
+    try:
+        return Path("reports/eval.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError):
+        _fail("Filen 'reports/eval.md' kunde inte läsas.")
 
 
 def _eval_cases_or_exit(
@@ -234,18 +247,26 @@ def _eval_cases_or_exit(
     return cases
 
 
+def _index_or_exit(chunks: list[Chunk], groups: list[str], cache: Cache) -> Index:
+    try:
+        return index_for_user(chunks, groups, cache)
+    except MissingVectorsError as error:
+        _fail(str(error))
+    except UnicodeEncodeError:
+        _fail("Ett dokument har tecken som inte går att skicka")
+
+
 def _eval(data: Data) -> None:
     api_key = _api_key_or_exit("OPENAI_API_KEY")
+    _saved_evaluation_or_exit()
     documents = _documents_or_exit(data)
     groups_per_user = [user.groups for user in _users_or_exit(data)]
     cases = _eval_cases_or_exit(documents, groups_per_user)
     chunks = chunk_all(documents)
     try:
         cache = load_cache(CACHE_PATH)
-        indexes = [index_for_user(chunks, groups, cache) for groups in groups_per_user]
+        indexes = [_index_or_exit(chunks, groups, cache) for groups in groups_per_user]
         query_vectors, _tokens = embed_texts([case.query for case in cases], api_key)
-    except MissingVectorsError as error:
-        _fail(str(error))
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
 
@@ -260,15 +281,14 @@ def _eval(data: Data) -> None:
         for case, query_vector in zip(cases, query_vectors, strict=True)
     ]
     section = build_retrieval_section(len(cases), len(groups_per_user), trials)
-    text = f"{TITLE}\n\n{section}"
-    write_line(text)
-    _save_report("eval.md", text)
+    write_line(with_section("", section))
+    _save_report("eval.md", lambda: with_section(_saved_evaluation_or_exit(), section))
 
 
 def _report(data: Data) -> None:
     text = "\n".join(build_report(data))
     write_line(text)
-    _save_report("report.md", text)
+    _save_report("report.md", lambda: text)
 
 
 def _parser() -> argparse.ArgumentParser:

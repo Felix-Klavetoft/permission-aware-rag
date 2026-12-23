@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -125,3 +126,14 @@ def build_retrieval_section(questions: int, users: int, trials: list[Trial]) -> 
         f"Bäst: top_k {best.top_k} och tröskel {best.threshold:.2f}",
     ]
     return "\n".join(lines)
+
+
+def with_section(saved: str, section: str) -> str:
+    before, *saved_sections = re.split(r"^(?=## )", saved, flags=re.MULTILINE)
+    parts = [
+        before.rstrip("\n") or TITLE, *[part.rstrip("\n") for part in saved_sections],
+    ]
+    headings = [part.partition("\n")[0] for part in parts]
+    heading = section.partition("\n")[0]
+    position = headings.index(heading) if heading in headings else len(parts)
+    return "\n\n".join([*parts[:position], section, *parts[position + 1 :]])

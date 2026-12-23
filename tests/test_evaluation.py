@@ -9,6 +9,7 @@ from permission_aware_rag.evaluation import (
     best_measurement,
     build_trial,
     measure,
+    with_section,
 )
 from permission_aware_rag.models import Chunk, Document, EvalCase
 
@@ -221,3 +222,43 @@ def test_the_sums_are_compared_as_exact_fractions(
     measurements = [measurement(1, 0.40, *low), measurement(3, 0.40, *high)]
 
     assert best_measurement(measurements).top_k == best_top_k
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        ("", "# Mätning\n\n## Svar\n\nnya"),
+        ("# Mätning\n\n## Svar\n\nförra", "# Mätning\n\n## Svar\n\nnya"),
+        (
+            "# Mätning\n\n## Svar\n\nförra\n\n### Mer\n\nförra\n\n## Hämtning\n\na",
+            "# Mätning\n\n## Svar\n\nnya\n\n## Hämtning\n\na",
+        ),
+        (
+            "# Mätning\n\n## Hämtning\n\na ## b\n\n### Mer\n\nc\n",
+            "# Mätning\n\n## Hämtning\n\na ## b\n\n### Mer\n\nc\n\n## Svar\n\nnya",
+        ),
+        (
+            "# Min rubrik\n\nMin text\n\n## Svar 2025\n\na\n\n## Svar\n\nförra\n",
+            "# Min rubrik\n\nMin text\n\n## Svar 2025\n\na\n\n## Svar\n\nnya",
+        ),
+        ("## Hämtning\n\na", "# Mätning\n\n## Hämtning\n\na\n\n## Svar\n\nnya"),
+        (
+            "# Mätning\n\n## Not\n\na\n\n## Svar\n\nförra\n\n## Not\n\nb",
+            "# Mätning\n\n## Not\n\na\n\n## Svar\n\nnya\n\n## Not\n\nb",
+        ),
+    ],
+    ids=[
+        "nothing-saved",
+        "only-this-section",
+        "this-section-first",
+        "a-new-section-goes-last",
+        "text-and-a-section-of-your-own",
+        "no-title",
+        "two-sections-of-your-own-with-the-same-heading",
+    ],
+)
+def test_a_section_replaces_only_the_saved_one_with_the_same_heading(
+    saved: str, expected: str,
+) -> None:
+    assert with_section(saved, "## Svar\n\nnya") == expected
+    assert with_section(expected, "## Svar\n\nnya") == expected

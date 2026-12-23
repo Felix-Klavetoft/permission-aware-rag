@@ -5,6 +5,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from typing import Any
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 import httpx
@@ -90,6 +91,12 @@ Bäst: top_k 5 och tröskel 0.55"""
 ONE_SIDED = (
     "Frågorna i data/eval.json ger inte både synliga och osynliga måldokument.\n"
 )
+UNREADABLE = "Filen 'reports/eval.md' kunde inte läsas.\n"
+UNSENDABLE = "Ett dokument har tecken som inte går att skicka\n"
+TITLE = "# Mätning"
+LAST_RETRIEVAL_SECTION = "## Hämtning\n\nförra hämtningen"
+LAST_ANSWERS_SECTION = "## Svar\n\nförra svaren"
+LAST_SAVED = f"{TITLE}\n\n{LAST_RETRIEVAL_SECTION}"
 
 
 def vector(similarities: list[float]) -> list[float]:
@@ -124,10 +131,12 @@ class EvalApp:
         path.parent.mkdir()
         path.write_text(json.dumps(cache), encoding="utf-8")
 
-    def run(self, users: Records, cases: Records) -> Run:
+    def run(
+        self, users: Records, cases: Records, *, documents: Records = DOCUMENTS,
+    ) -> Run:
         documents_file = self.folder / "data" / "documents.json"
         documents_file.write_text(
-            json.dumps({"users": users, "documents": DOCUMENTS}), encoding="utf-8",
+            json.dumps({"users": users, "documents": documents}), encoding="utf-8",
         )
         (self.folder / "data" / "eval.json").write_text(
             json.dumps({"cases": cases}), encoding="utf-8",
@@ -144,7 +153,7 @@ def eval_app(tmp_path: Path, run_script: ScriptRunner) -> EvalApp:
     shutil.copy(ROOT / "main.py", folder)
     saved = tmp_path / "reports" / "eval.md"
     saved.parent.mkdir()
-    saved.write_text("förra mätningen", encoding="utf-8")
+    saved.write_text(LAST_SAVED, encoding="utf-8")
     return EvalApp(folder, saved, run_script)
 
 
@@ -184,7 +193,7 @@ def test_unusable_questions_stop_eval_before_the_cache_is_needed(
 
     assert (result.code, result.out, result.err) == (1, "", error)
     assert openai.requests == []
-    assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
 
 
 def test_a_failed_embedding_leaves_the_last_measurement_as_it_was(
@@ -196,7 +205,7 @@ def test_a_failed_embedding_leaves_the_last_measurement_as_it_was(
     result = eval_app.run(USERS, CASES)
 
     assert (result.code, result.out) == (1, "")
-    assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
 
 
 def test_a_failed_write_leaves_only_the_last_measurement(
@@ -209,7 +218,7 @@ def test_a_failed_write_leaves_only_the_last_measurement(
     with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
         eval_app.run(USERS, CASES)
 
-    assert eval_app.saved.read_text(encoding="utf-8") == "förra mätningen"
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
 
@@ -230,3 +239,123 @@ def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
     assert result.code == 0
     assert eval_app.saved.read_text(encoding="utf-8") == MEASUREMENT
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+def saved_text(*sections: str) -> str:
+    return "\n\n".join([TITLE, *sections])
+
+
+def section_in(output: str) -> str:
+    return output.removeprefix(f"{TITLE}\n\n").removesuffix("\n")
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        saved_text(LAST_RETRIEVAL_SECTION, LAST_ANSWERS_SECTION),
+        saved_text(LAST_ANSWERS_SECTION, LAST_RETRIEVAL_SECTION),
+    ],
+    ids=["retrieval-first", "answers-first"],
+)
+def test_eval_replaces_only_its_own_section(
+    openai: FakeOpenAI, eval_app: EvalApp, before: str,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    eval_app.saved.write_text(before, encoding="utf-8")
+
+    result = eval_app.run(USERS, CASES)
+
+    assert result.code == 0
+    after = before.replace(LAST_RETRIEVAL_SECTION, section_in(result.out))
+    assert after != before
+    assert eval_app.saved.read_text(encoding="utf-8") == after
+
+
+def test_the_saved_file_is_the_printed_text_when_there_was_no_file(
+    openai: FakeOpenAI, eval_app: EvalApp,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    eval_app.saved.unlink()
+    eval_app.saved.parent.rmdir()
+
+    result = eval_app.run(USERS, CASES)
+
+    assert result.code == 0
+    assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+
+
+def test_a_section_saved_before_the_replacement_is_kept(
+    openai: FakeOpenAI, eval_app: EvalApp, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+
+    def save_answers(section: str) -> None:
+        text = saved_text(LAST_RETRIEVAL_SECTION, section)
+        eval_app.saved.write_text(text, encoding="utf-8")
+
+    def second_other_save() -> None:
+        save_answers(LAST_ANSWERS_SECTION)
+
+    def first_other_save() -> None:
+        save_answers("## Svar\n\nännu äldre svar")
+        overlap_the_next_save_under_reports(monkeypatch, second_other_save)
+
+    overlap_the_next_save_under_reports(monkeypatch, first_other_save)
+    result = eval_app.run(USERS, CASES)
+
+    assert result.code == 0
+    saved = eval_app.saved.read_text(encoding="utf-8")
+    assert saved == f"{MEASUREMENT}\n\n{LAST_ANSWERS_SECTION}"
+    assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+def put_a_folder_in_its_place(saved: Path) -> None:
+    saved.unlink()
+    saved.mkdir()
+
+
+def write_bytes_that_are_not_utf_8(saved: Path) -> None:
+    saved.write_bytes(b"# M\xe4tning")
+
+
+@pytest.mark.parametrize(
+    "spoil", [put_a_folder_in_its_place, write_bytes_that_are_not_utf_8],
+)
+def test_a_saved_file_that_cannot_be_read_stops_eval_before_any_request(
+    openai: FakeOpenAI, eval_app: EvalApp, spoil: Callable[[Path], None],
+) -> None:
+    eval_app.write_cache()
+    spoil(eval_app.saved)
+
+    result = eval_app.run(USERS, CASES)
+
+    assert (result.code, result.out, result.err) == (1, "", UNREADABLE)
+    assert openai.requests == []
+
+
+def test_a_visible_document_that_cannot_be_sent_stops_eval_before_any_request(
+    openai: FakeOpenAI, eval_app: EvalApp,
+) -> None:
+    eval_app.write_cache()
+    documents = [*DOCUMENTS[:-1], DOCUMENTS[-1] | {"text": "\ud800"}]
+
+    result = eval_app.run(USERS, CASES, documents=documents)
+
+    assert (result.code, result.out, result.err) == (1, "", UNSENDABLE)
+    assert openai.requests == []
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
+
+
+def test_a_document_that_cannot_be_sent_and_nobody_may_see_changes_nothing(
+    openai: FakeOpenAI, eval_app: EvalApp,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    hidden = DOCUMENTS[-1] | {"allowed_groups": ["ledning"], "text": "\ud800"}
+
+    result = eval_app.run(USERS, CASES, documents=[*DOCUMENTS, hidden])
+
+    assert (result.code, result.out, result.err) == (0, MEASUREMENT + "\n", "")
