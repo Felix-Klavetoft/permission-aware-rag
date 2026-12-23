@@ -36,7 +36,9 @@ from permission_aware_rag.retrieval import (
     search_for_user,
     semantic_search,
 )
+lazy from permission_aware_rag.embeddings import Vector
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase
+lazy from permission_aware_rag.retrieval import Index
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
@@ -76,11 +78,11 @@ def _user_or_exit(data: Data, username: str) -> dict[str, Any]:
     return user
 
 
-def _api_key_or_exit() -> str:
+def _api_key_or_exit(name: str) -> str:
     load_dotenv()
-    api_key = os.environ.get("OPENAI_API_KEY")
+    api_key = os.environ.get(name)
     if not api_key:
-        _fail("OPENAI_API_KEY saknas i miljön eller .env")
+        _fail(f"{name} saknas i miljön eller .env")
     return api_key
 
 
@@ -105,7 +107,7 @@ def _search(data: Data, username: str, query: str) -> None:
 
 
 def _embed(data: Data) -> None:
-    api_key = _api_key_or_exit()
+    api_key = _api_key_or_exit("OPENAI_API_KEY")
     chunks = _chunks_or_exit(data)
     try:
         vectors, stats = embed_with_cache(
@@ -124,10 +126,9 @@ def _embed(data: Data) -> None:
     write_line(f"Cache: {CACHE_PATH}")
 
 
-def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
-    groups = _user_or_exit(data, username).get("groups", [])
-    api_key = _api_key_or_exit()
-    chunks = _chunks_or_exit(data)
+def _index_and_query_vector_or_exit(
+    chunks: list[Chunk], groups: list[str], query: str, api_key: str,
+) -> tuple[Index, Vector]:
     try:
         index = index_for_user(chunks, groups, load_cache(CACHE_PATH))
         query_vector = embed_query(query, api_key)
@@ -135,6 +136,16 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
         _fail(str(error))
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
+    return index, query_vector
+
+
+def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
+    groups = _user_or_exit(data, username).get("groups", [])
+    api_key = _api_key_or_exit("OPENAI_API_KEY")
+    chunks = _chunks_or_exit(data)
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, api_key,
+    )
 
     results = semantic_search(chunks, index, groups, query_vector, top_k=top_k)
     for score, chunk in results:
@@ -172,7 +183,7 @@ def _eval_cases_or_exit(
 
 
 def _eval(data: Data) -> None:
-    api_key = _api_key_or_exit()
+    api_key = _api_key_or_exit("OPENAI_API_KEY")
     documents = _documents_or_exit(data)
     groups_per_user = [user.get("groups", []) for user in data["users"]]
     cases = _eval_cases_or_exit(documents, groups_per_user)

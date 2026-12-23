@@ -48,7 +48,7 @@ mutants=(
     "key-stripped-on-retry|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if attempt == 1 else {\"Authorization\": f\"Bearer {api_key.strip()}\"},"
     "wrong-host-after-timeout|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if last_failure != \"ReadTimeout\" else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
     "key-changed-after-timeout|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if last_failure != \"ReadTimeout\" else {\"Authorization\": f\"Bearer {api_key[:-1]}\"},"
-    "key-stripped-in-main|$M|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
+    "key-stripped-in-main|$M|    api_key = os.environ.get(name)|    api_key = (os.environ.get(name) or \"\").strip()"
     "key-stripped-in-leak-check|$C|    api_key = os.environ.get(\"OPENAI_API_KEY\")|    api_key = (os.environ.get(\"OPENAI_API_KEY\") or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
     "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
@@ -76,16 +76,14 @@ mutants=(
     try:
         vectors"
     "semantic-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
-    try:
-        index|    try:
+    index|    try:
         chunks = chunk_all(load_documents(data))
     except (ValueError, TypeError):
         sys.exit(0)
-    try:
-        index"
+    index"
     "unknown-user-exits-zero|$M|        _fail(f\"Okänd användare: {username}\")|        write_line(f\"Okänd användare: {username}\", sys.stderr)
         sys.exit(0)"
-    "missing-key-exits-zero|$M|        _fail(\"OPENAI_API_KEY saknas i miljön eller .env\")|        write_line(\"OPENAI_API_KEY saknas i miljön eller .env\", sys.stderr)
+    "missing-key-exits-zero|$M|        _fail(f\"{name} saknas i miljön eller .env\")|        write_line(f\"{name} saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)"
     "embed-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
 
@@ -94,11 +92,9 @@ mutants=(
 
     dimensions"
     "semantic-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
-
-    results|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
+    return|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
         sys.exit(0)
-
-    results"
+    return"
     "semantic-missing-vectors-exits-zero|$M|embed_query(query, api_key)
     except MissingVectorsError as error:
         _fail(str(error))|embed_query(query, api_key)
