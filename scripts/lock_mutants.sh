@@ -35,9 +35,7 @@ mutants=(
     body = {\"model\": model"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
-    "key-on-eval-stdout|$M|    write_line(text)
-    _save_report(\"eval.md\"|    write_line(f\"{text} {api_key}\")
-    _save_report(\"eval.md\""
+    "key-on-eval-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + openai_key)"
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
     "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
@@ -61,7 +59,7 @@ mutants=(
     "key-stripped-in-leak-check|$C|    api_key = os.environ.get(name)|    api_key = (os.environ.get(name) or \"\").strip()"
     "key-stripped-for-embed|$M|[chunk.text for chunk in chunks], api_key, CACHE_PATH,|[chunk.text for chunk in chunks], api_key.strip(), CACHE_PATH,"
     "key-stripped-for-semantic-query|$M|embed_query(query, api_key)|embed_query(query, api_key.strip())"
-    "key-stripped-for-eval-queries|$M|embed_texts([case.query for case in cases], api_key)|embed_texts([case.query for case in cases], api_key.strip())"
+    "key-stripped-for-eval-queries|$M|[case.query for case in cases], openai_key,|[case.query for case in cases], openai_key.strip(),"
     "key-stripped-for-leak-check-queries|$C|embed_texts(queries, api_key)|embed_texts(queries, api_key.strip())"
     "main-cache-in-working-directory|$M|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
@@ -73,7 +71,7 @@ mutants=(
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"
     "negative-top-k-reaches-ranking|$M|args.top_k < 1:|args.top_k == 0:"
     "top-k-error-exits-one|$M|parser.error(\"--top-k måste vara minst 1\")|_fail(\"--top-k måste vara minst 1\")"
-    "unchunkable-report-exits-three|$M|    _save_report(\"report.md\", text)|    _save_report(\"report.md\", text)
+    "unchunkable-report-exits-three|$M|    _save_report(\"report.md\", lambda: text)|    _save_report(\"report.md\", lambda: text)
     if \"kunde inte chunkas\" in text:
         sys.exit(3)"
     "embed-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
@@ -113,19 +111,23 @@ mutants=(
         write_line(str(error), sys.stderr)
         sys.exit(0)"
     "ask-key-on-stdout|$M|    write_line(f\"Tokens: {answer.input_tokens} in|    write_line(f\"{anthropic_key} Tokens: {answer.input_tokens} in"
-    "ask-key-stripped|$M|ask_model(query, support, anthropic_key)|ask_model(query, support, anthropic_key.strip())"
+    "ask-key-stripped|$M|ask_model(query, support, api_key)|ask_model(query, support, api_key.strip())"
     "ask-keys-swapped|$M|    openai_key = _api_key_or_exit(\"OPENAI_API_KEY\")
-    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")|    openai_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
-    anthropic_key = _api_key_or_exit(\"OPENAI_API_KEY\")"
+    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    chunks|    openai_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    anthropic_key = _api_key_or_exit(\"OPENAI_API_KEY\")
+    chunks"
     "ask-cache-in-working-directory|$M|    try:
         index, query_vector = _index|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
     try:
         index, query_vector = _index"
-    "ask-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")|    load_dotenv()
+    "ask-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    chunks|    load_dotenv()
     if not os.environ.get(\"ANTHROPIC_API_KEY\"):
         write_line(\"ANTHROPIC_API_KEY saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)
-    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")"
+    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    chunks"
     "ask-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
     try:
         index|    try:
@@ -161,18 +163,41 @@ mutants=(
     "eval-unreadable-questions-exits-zero|$M|        _fail(f\"Frågorna i data/eval.json kunde inte läsas: {error}\")|        write_line(f\"Frågorna i data/eval.json kunde inte läsas: {error}\", sys.stderr)
         sys.exit(0)"
     "eval-one-sided-questions-exits-zero|$M|    if visible != {True, False}:|    if visible != {True, False} and not sys.exit(0):"
-    "eval-missing-vectors-exits-zero|$M|for case in cases], api_key)
+    "eval-missing-vectors-exits-zero|$M|        return index_for_user(chunks, groups, cache)
     except MissingVectorsError as error:
-        _fail(str(error))|for case in cases], api_key)
+        _fail(str(error))|        return index_for_user(chunks, groups, cache)
     except MissingVectorsError as error:
         write_line(str(error), sys.stderr)
         sys.exit(0)"
     "eval-embedding-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
 
-    trials|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
+    searches|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
         sys.exit(0)
 
-    trials"
+    searches"
+    "eval-unreadable-saved-file-exits-zero|$M|        _fail(\"Filen 'reports/eval.md' kunde inte läsas.\")|        write_line(\"Filen 'reports/eval.md' kunde inte läsas.\", sys.stderr)
+        sys.exit(0)"
+    "eval-unsendable-document-exits-zero|$M|        _fail(\"Ett dokument har tecken som inte går att skicka\")|        write_line(\"Ett dokument har tecken som inte går att skicka\", sys.stderr)
+        sys.exit(0)"
+    "eval-answers-key-on-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + (anthropic_key or \"\"))"
+    "eval-answers-keys-swapped|$M|    _saved_evaluation_or_exit()
+    documents|    if anthropic_key is not None:
+        openai_key, anthropic_key = anthropic_key, openai_key
+    _saved_evaluation_or_exit()
+    documents"
+    "eval-answers-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\") if answers else None|    load_dotenv()
+    if answers and not os.environ.get(\"ANTHROPIC_API_KEY\"):
+        write_line(\"ANTHROPIC_API_KEY saknas i miljön eller .env\", sys.stderr)
+        sys.exit(0)
+    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\") if answers else None"
+    "eval-answers-failed-call-exits-zero|$M|        answer = _answer_or_exit(query, support, api_key)
+    except RejectedAnswerError:
+        return set()|        answer = ask_model(query, support, api_key)
+    except LLMError as error:
+        write_line(f\"Anropet till Claude misslyckades: {error}\", sys.stderr)
+        sys.exit(0)
+    except RejectedAnswerError:
+        return set()"
     "leak-check-missing-key-exits-zero|$C|kan inte köras\")
         sys.exit(1)|kan inte köras\")
         sys.exit(0)"
