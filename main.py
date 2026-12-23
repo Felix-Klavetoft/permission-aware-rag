@@ -9,7 +9,12 @@ lazy from collections.abc import Callable
 
 from dotenv import load_dotenv
 
-from permission_aware_rag.answer import RejectedAnswerError, ask_model, find_support
+from permission_aware_rag.answer import (
+    ASK_LIMITS,
+    RejectedAnswerError,
+    ask_model,
+    find_support,
+)
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import (
@@ -22,6 +27,8 @@ from permission_aware_rag.embeddings import (
 )
 from permission_aware_rag.evaluation import (
     TOP_KS,
+    build_answer_section,
+    build_answer_trial,
     build_retrieval_section,
     build_trial,
     may_see_target,
@@ -256,8 +263,21 @@ def _index_or_exit(chunks: list[Chunk], groups: list[str], cache: Cache) -> Inde
         _fail("Ett dokument har tecken som inte går att skicka")
 
 
-def _eval(data: Data) -> None:
-    api_key = _api_key_or_exit("OPENAI_API_KEY")
+def _cited_chunk_ids_or_exit(
+    query: str, support: list[Chunk], api_key: str,
+) -> set[str] | None:
+    if not support:
+        return None
+    try:
+        answer = _answer_or_exit(query, support, api_key)
+    except RejectedAnswerError:
+        return set()
+    return {excerpt.chunk_id for excerpt in answer.excerpts}
+
+
+def _eval(data: Data, *, answers: bool) -> None:
+    openai_key = _api_key_or_exit("OPENAI_API_KEY")
+    anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY") if answers else None
     _saved_evaluation_or_exit()
     documents = _documents_or_exit(data)
     groups_per_user = [user.groups for user in _users_or_exit(data)]
@@ -266,21 +286,45 @@ def _eval(data: Data) -> None:
     try:
         cache = load_cache(CACHE_PATH)
         indexes = [_index_or_exit(chunks, groups, cache) for groups in groups_per_user]
-        query_vectors, _tokens = embed_texts([case.query for case in cases], api_key)
+        query_vectors, _tokens = embed_texts(
+            [case.query for case in cases], openai_key,
+        )
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
 
-    trials = [
-        build_trial(
-            case,
-            documents,
-            groups,
-            semantic_search(chunks, index, groups, query_vector, top_k=max(TOP_KS)),
-        )
+    searches = [
+        (case, groups, index, query_vector)
         for groups, index in zip(groups_per_user, indexes, strict=True)
         for case, query_vector in zip(cases, query_vectors, strict=True)
     ]
-    section = build_retrieval_section(len(cases), len(groups_per_user), trials)
+    if anthropic_key is None:
+        trials = [
+            build_trial(
+                case,
+                documents,
+                groups,
+                semantic_search(chunks, index, groups, query_vector, top_k=max(TOP_KS)),
+            )
+            for case, groups, index, query_vector in searches
+        ]
+        section = build_retrieval_section(len(cases), len(groups_per_user), trials)
+    else:
+        answer_trials = [
+            build_answer_trial(
+                case,
+                documents,
+                groups,
+                _cited_chunk_ids_or_exit(
+                    case.query,
+                    find_support(chunks, index, groups, query_vector),
+                    anthropic_key,
+                ),
+            )
+            for case, groups, index, query_vector in searches
+        ]
+        section = build_answer_section(
+            len(cases), len(groups_per_user), answer_trials, *ASK_LIMITS,
+        )
     write_line(with_section("", section))
     _save_report("eval.md", lambda: with_section(_saved_evaluation_or_exit(), section))
 
@@ -314,8 +358,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     ask_parser.add_argument("--user", required=True, help="användarnamn")
     ask_parser.add_argument("--query", required=True, help="fråga")
-    subparsers.add_parser(
+    eval_parser = subparsers.add_parser(
         "eval", help="mät hämtningen med frågorna i data/eval.json",
+    )
+    eval_parser.add_argument(
+        "--answers",
+        action="store_true",
+        help="mät svaren från Claude i stället, med anrop som kostar pengar",
     )
     return parser
 
@@ -339,7 +388,7 @@ def main() -> None:
     elif args.command == "ask":
         _ask(data, args.user, args.query)
     elif args.command == "eval":
-        _eval(data)
+        _eval(data, answers=args.answers)
     else:
         _report(data)
 

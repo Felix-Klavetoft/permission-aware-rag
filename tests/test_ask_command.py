@@ -275,7 +275,9 @@ def test_claude_is_not_called_when_only_a_hidden_chunk_is_above_the_threshold(
 def test_the_limits_are_the_best_pair_of_the_committed_measurement() -> None:
     measurement = (ROOT / "reports" / "eval.md").read_text(encoding="utf-8")
 
-    best = re.search(r"\nBäst: top_k (\d+) och tröskel ([\d.]+)$", measurement)
+    best = re.search(
+        r"^Bäst: top_k (\d+) och tröskel ([\d.]+)$", measurement, flags=re.MULTILINE,
+    )
 
     assert best
     assert (int(best[1]), float(best[2])) == (TOP_K, THRESHOLD)

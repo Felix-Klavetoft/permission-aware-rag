@@ -38,8 +38,9 @@ EMBED = [*MAIN, "embed"]
 SEMANTIC = [*MAIN, "semantic", "--user", "per.vall", "--query", "a"]
 ASK = [*MAIN, "ask", "--user", "per.vall", "--query", "a"]
 EVAL = [*MAIN, "eval"]
+EVAL_ANSWERS = [*EVAL, "--answers"]
 CHECK_LEAKS = ["check_leaks.py"]
-API_COMMANDS = [EMBED, SEMANTIC, ASK, EVAL, CHECK_LEAKS]
+API_COMMANDS = [EMBED, SEMANTIC, ASK, EVAL, EVAL_ANSWERS, CHECK_LEAKS]
 EVAL_QUESTIONS = [case["query"] for case in load_eval_data()["cases"]]
 SEEN_BY_PER_ONLY = "DOC-016-p15-c0"
 SEEN_BY_NOBODY = "DOC-019-p18-c0"
@@ -528,6 +529,7 @@ def test_invalid_users_exit_with_one(
         ["semantic", "--user", "per.vall", "--query", "a"],
         ["ask", "--user", "per.vall", "--query", "a"],
         ["eval"],
+        ["eval", "--answers"],
     ],
 )
 def test_api_commands_need_a_key_before_they_read_the_documents(
@@ -941,5 +943,5 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
 
     assert result.code == 0
     assert set(cache_paths) == {CACHE_FILE}
-    written = [tmp_path / "reports"] if command == EVAL else []
+    written = [tmp_path / "reports"] if command in (EVAL, EVAL_ANSWERS) else []
     assert list(tmp_path.iterdir()) == written

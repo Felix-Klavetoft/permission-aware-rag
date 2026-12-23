@@ -32,6 +32,7 @@ MAIN_ARGUMENTS = {
     "semantic": ["semantic", *AS_A_USER],
     "ask": ["ask", *AS_A_USER],
     "eval": ["eval"],
+    "eval --answers": ["eval", "--answers"],
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
 READ_THE_CACHE = COMMANDS - {"report", "search"}
@@ -207,7 +208,8 @@ def test_every_command_is_tried_with_malformed_input(run_script: ScriptRunner) -
 
     [offered, *_] = re.findall(r"\{(.+?)\}", usage)
 
-    assert {"report", LEAK_CHECK, *offered.split(",")} == COMMANDS
+    tried = {command.split()[0] for command in COMMANDS}
+    assert {"report", LEAK_CHECK, *offered.split(",")} == tried
 
 
 def test_every_command_succeeds_with_the_input_as_it_is(app: App) -> None:

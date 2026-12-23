@@ -4,11 +4,14 @@ import pytest
 
 from permission_aware_rag.chunking import CHUNK_SIZE, chunk_document
 from permission_aware_rag.evaluation import (
+    AnswerTrial,
     Measurement,
     Trial,
     best_measurement,
+    build_answer_trial,
     build_trial,
     measure,
+    measure_answers,
     with_section,
 )
 from permission_aware_rag.models import Chunk, Document, EvalCase
@@ -262,3 +265,40 @@ def test_a_section_replaces_only_the_saved_one_with_the_same_heading(
 ) -> None:
     assert with_section(saved, "## Svar\n\nnya") == expected
     assert with_section(expected, "## Svar\n\nnya") == expected
+
+
+def answer_trial(cited: set[str] | None, *, target_visible: bool) -> AnswerTrial:
+    return AnswerTrial(
+        target_visible=target_visible, target_chunk_ids={TARGET}, cited_chunk_ids=cited,
+    )
+
+
+def test_each_share_of_the_answers_counts_only_its_own_trials_and_outcome() -> None:
+    no_support, rejected = None, set[str]()
+    when_visible = [{TARGET}, {TARGET, OTHER}, {OTHER}, rejected, no_support]
+    when_hidden = [{OTHER}, {OTHER}, rejected, no_support]
+
+    measured = measure_answers([
+        *[answer_trial(cited, target_visible=True) for cited in when_visible],
+        *[answer_trial(cited, target_visible=False) for cited in when_hidden],
+    ])
+
+    assert measured.approved_share == Fraction(3, 5)
+    assert measured.target_cited_share == Fraction(2, 5)
+    assert measured.no_support_share == Fraction(1, 4)
+
+
+@pytest.mark.parametrize("cited_position", [FIRST, SECOND])
+@pytest.mark.parametrize("target_position", [FIRST, SECOND])
+def test_a_citation_from_another_document_with_the_same_id_is_not_the_target(
+    target_position: int, cited_position: int,
+) -> None:
+    last_chunk = chunk_document(DOCUMENTS[cited_position], cited_position)[-1]
+    built = build_answer_trial(
+        case_for(target_position), DOCUMENTS, ["it"], {last_chunk.chunk_id},
+    )
+
+    measured = measure_answers([built, answer_trial(None, target_visible=False)])
+
+    assert measured.approved_share == 1
+    assert measured.target_cited_share == int(cited_position == target_position)
