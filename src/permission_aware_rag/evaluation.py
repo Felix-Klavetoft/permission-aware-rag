@@ -5,6 +5,7 @@ from permission_aware_rag.chunking import chunk_document
 from permission_aware_rag.embeddings import EMBEDDING_MODEL
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 
+TITLE = "# Mätning"
 TOP_KS = (1, 3, 5)
 THRESHOLDS = (0.40, 0.45, 0.50, 0.55, 0.60)
 
@@ -35,18 +36,20 @@ def may_see_target(
     return bool(set(user_groups) & set(target.allowed_groups))
 
 
+def _target_chunk_ids(case: EvalCase, documents: list[Document]) -> set[str]:
+    position = case.document_position
+    return {chunk.chunk_id for chunk in chunk_document(documents[position], position)}
+
+
 def build_trial(
     case: EvalCase,
     documents: list[Document],
     user_groups: list[str],
     hits: list[tuple[float, Chunk]],
 ) -> Trial:
-    position = case.document_position
     return Trial(
         target_visible=may_see_target(case, documents, user_groups),
-        target_chunk_ids={
-            chunk.chunk_id for chunk in chunk_document(documents[position], position)
-        },
+        target_chunk_ids=_target_chunk_ids(case, documents),
         hits=hits,
     )
 
@@ -89,20 +92,24 @@ def best_measurement(measurements: list[Measurement]) -> Measurement:
     )
 
 
-def build_evaluation(questions: int, users: int, trials: list[Trial]) -> list[str]:
+def _count_lines(questions: int, users: int, trials: list[Trial]) -> list[str]:
     visible = sum(trial.target_visible for trial in trials)
-    measurements = measure(trials)
-    best = best_measurement(measurements)
     return [
-        "# Mätning",
-        "",
-        "## Hämtning",
-        "",
-        f"- Embeddingsmodell: {EMBEDDING_MODEL}",
         f"- Frågor: {questions}",
         f"- Användare: {users}",
         f"- Fall med synligt måldokument: {visible}",
         f"- Fall med osynligt måldokument: {len(trials) - visible}",
+    ]
+
+
+def build_retrieval_section(questions: int, users: int, trials: list[Trial]) -> str:
+    measurements = measure(trials)
+    best = best_measurement(measurements)
+    lines = [
+        "## Hämtning",
+        "",
+        f"- Embeddingsmodell: {EMBEDDING_MODEL}",
+        *_count_lines(questions, users, trials),
         "",
         (
             "| top_k | Tröskel | Synliga måldokument som hittas "
@@ -117,3 +124,4 @@ def build_evaluation(questions: int, users: int, trials: list[Trial]) -> list[st
         "",
         f"Bäst: top_k {best.top_k} och tröskel {best.threshold:.2f}",
     ]
+    return "\n".join(lines)

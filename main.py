@@ -20,8 +20,9 @@ from permission_aware_rag.embeddings import (
     load_cache,
 )
 from permission_aware_rag.evaluation import (
+    TITLE,
     TOP_KS,
-    build_evaluation,
+    build_retrieval_section,
     build_trial,
     may_see_target,
 )
@@ -39,6 +40,7 @@ from permission_aware_rag.retrieval import (
     search_for_user,
     semantic_search,
 )
+lazy from permission_aware_rag.answer import Answer
 lazy from permission_aware_rag.embeddings import Vector
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase, User
 lazy from permission_aware_rag.retrieval import Index
@@ -168,6 +170,13 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     write_line(f"{len(results)} träffar")
 
 
+def _answer_or_exit(query: str, support: list[Chunk], api_key: str) -> Answer:
+    try:
+        return ask_model(query, support, api_key)
+    except LLMError as error:
+        _fail(f"Anropet till Claude misslyckades: {error}")
+
+
 def _ask(data: Data, username: str, query: str) -> None:
     groups = _user_or_exit(data, username).groups
     openai_key = _api_key_or_exit("OPENAI_API_KEY")
@@ -185,9 +194,7 @@ def _ask(data: Data, username: str, query: str) -> None:
         write_line("Inget underlag för frågan")
         return
     try:
-        answer = ask_model(query, support, anthropic_key)
-    except LLMError as error:
-        _fail(f"Anropet till Claude misslyckades: {error}")
+        answer = _answer_or_exit(query, support, anthropic_key)
     except RejectedAnswerError:
         _fail(
             "Svaret från modellen avvisades. Det var tomt, avkortat, ogiltigt eller "
@@ -252,7 +259,8 @@ def _eval(data: Data) -> None:
         for groups, index in zip(groups_per_user, indexes, strict=True)
         for case, query_vector in zip(cases, query_vectors, strict=True)
     ]
-    text = "\n".join(build_evaluation(len(cases), len(groups_per_user), trials))
+    section = build_retrieval_section(len(cases), len(groups_per_user), trials)
+    text = f"{TITLE}\n\n{section}"
     write_line(text)
     _save_report("eval.md", text)
 
