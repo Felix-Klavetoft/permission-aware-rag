@@ -10,11 +10,9 @@ import httpx
 
 def quote_each_chunk(chunks: list[dict[str, str]]) -> str:
     excerpts = [
-        {
-            "chunk_id": chunk["chunk_id"],
-            "quote": next(line for line in chunk["text"].splitlines() if line.strip()),
-        }
+        {"chunk_id": chunk["chunk_id"], "quote": lines[0]}
         for chunk in chunks
+        if (lines := [line for line in chunk["text"].splitlines() if line.strip()])
     ]
     return json.dumps({"excerpts": excerpts}, ensure_ascii=False)
 
