@@ -248,6 +248,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `test_a_path_that_is_not_a_file_exits_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py`.
 
+**Senare:** sedan 2026-12-23 ger också en fil som JSON-läsaren inte klarar, och en fil utan ett objekt överst, ett kort fel. Se "Trasiga användare, datafiler och cachefiler ger ett kort fel" nedan.
+
 ## 2026-12-19: Låset bevisas med mutanter
 
 **Beslut:** `scripts/lock_mutants.sh <ref>...` bevisar att testerna håller låset, alltså det beteende som en ändring inte får råka bryta. Skriptet har en mutant för varje sak låset gäller: att nyckeln inte syns i stdout, stderr eller loggen, att den går till rätt värd, att den går oförändrad även vid omförsök, att cachen ligger i repot och programmens exit-koder. För varje ref körs testerna mot varje mutant. Skriptet faller om en mutant överlever den sista refen.
@@ -297,6 +299,8 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 **Alternativ:** låta bara sökningen kontrollera de vektorer den slår upp. Valdes bort, eftersom `embed` då hade behållit en trasig vektor.
 
 **Senare:** läckagetestet skickar frågorna i `data/eval.json` i stället för dokumentens titlar, se "Läckagetestet ställer egna frågor" nedan.
+
+**Senare:** en cachefil som JSON-läsaren inte klarar räknas också som tom, även när bara en av vektorerna är orsaken. Se "Trasiga användare, datafiler och cachefiler ger ett kort fel" nedan.
 
 **Kontroll:** `test_an_empty_cache_stops_a_search_before_any_request`, `test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs` och `test_an_unusable_vector_of_a_hidden_chunk_changes_nothing` i `tests/test_cli.py`. `test_an_unusable_vector_is_rejected_from_the_cache_and_from_openai` i `tests/test_embeddings.py` prövar samma värden på båda ställena. Mutanterna `semantic-missing-vectors-exits-zero` och `leak-check-missing-vectors-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
 
@@ -397,7 +401,7 @@ En omdirigering följs inte, så nyckeln går aldrig vidare till en annan värd.
 
 **Kontrollen:** hela svaret avvisas om något av det här inte stämmer:
 - `stop_reason` är `end_turn`.
-- Texten är JSON i det fasta formatet, utan andra fält.
+- Texten är JSON i det fasta formatet, utan andra fält och utan att ett fält står två gånger. En vanlig JSON-läsare behåller bara det sista av två fält med samma namn, och då hade ett påhittat citat i det första försvunnit före kontrollen.
 - Listan har minst ett utdrag. Modellen får lämna den tom när ingen chunk besvarar frågan, och då avvisas svaret.
 - Varje `chunk_id` hör till en chunk som skickades.
 - Varje citat har minst ett tecken som inte är blanksteg och finns ordagrant i just den chunken.
@@ -415,3 +419,28 @@ Ett avvisat svar ger ett fast felmeddelande på stderr, tom stdout och exit 2. M
 **Kontroll:** `tests/test_ask_command.py` kör kommandot med båda API:erna stubbade. Läckagetestet ställer för varje användare en fråga med samma vektor som var och en av de chunkar hen inte får se. Det läser det anrop som skulle ha skickats till Claude och jämför `chunk_id` och text med `allowed_groups` i dokumenten. Ett test kräver att `TOP_K` och `THRESHOLD` är paret på sista raden i `reports/eval.md`. Mutanterna med `ask` i namnet i `scripts/lock_mutants.sh` låser nycklarna, cachens plats och exit-koderna. `scripts/anthropic_stub.py` stubbar Claude för körningar utan nyckel. Den 2026-12-23 kördes `embed` och sedan `ask` mot riktiga OpenAI i en isolerad kopia, med Claude stubbad. De 30 frågorna i `data/eval.json` ställdes av alla 7 användare, 210 gånger totalt. 100 frågor gick vidare till den stubbade modellen med sammanlagt 251 chunkar, och ingen av dem var dold för användaren. Måldokumentet skickades i 89 av de 103 fall där användaren får se det. `ask` svarade "Inget underlag för frågan" i 96 av de 107 fall där hen inte får det. Det är samma andelar som i `reports/eval.md`, 0,864 och 0,897.
 
 **Riktiga Claude:** den 2026-12-23 kördes `ask` mot riktiga OpenAI och Claude. API:et godtog anropet och schemat. Hur ofta citaten besvarar frågan är inte mätt.
+
+## 2026-12-23: Trasiga användare, datafiler och cachefiler ger ett kort fel
+
+**Beslut:** `search`, `semantic`, `ask` och `eval` läser användarna med `load_users` i `models.py`, som kontrollerar dem på samma sätt som `load_documents` kontrollerar dokumenten. `load_json_file` och `load_cache` fångar också de fel som JSON-läsaren ger för en fil som den inte klarar. Exit-koden är 1, och inget skickas till OpenAI eller Claude:
+
+| Indata | Text på stderr |
+| --- | --- |
+| `users` saknas eller är inte en lista av objekt, `username` är inte en sträng med minst ett tecken, eller `groups` är inte en lista med strängar | `Användarna kunde inte läsas: <fel>` |
+| Datafilen har något annat än ett objekt överst | `Filen '<sökväg>' har inte ett JSON-objekt överst.` |
+| JSON-läsaren klarar inte datafilen | `Filen '<sökväg>' kunde inte läsas.` |
+| Cachefilen finns men går inte att öppna, till exempel för att den är en mapp | `Embedding misslyckades: cachen '<sökväg>' kunde inte läsas` |
+
+En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar till exempel inte 200 000 nästlade listor eller ett heltal med 4 301 siffror. En cachefil med något sådant räknas som tom, så `embed` bygger om den och de andra kommandona svarar `Kör embed först`.
+
+**Varför:** `ask` nådde nio krascher som redan fanns i `semantic`. De stod som kända fel i `tests/test_malformed_input.py`. En användare av `ask` ska få ett kort fel, inte en traceback.
+
+**Varför en mapp inte räknas som en tom cache:** `embed` hade då betalat för alla vektorer och sedan misslyckats med att spara dem.
+
+**Beteendeändringar:**
+- Indata i tabellen gav förut oftast en traceback i `search`, `semantic` och `eval`. För datafilen gällde det också `embed` och rapporten, och för cachen också `embed` och `check_leaks.py`. `check_leaks.py` skriver cachens fel på stdout, efter `FEL embedding misslyckades: `.
+- En enda trasig användare stoppar nu `search`, `semantic` och `eval`, som ett trasigt dokument redan gjorde. Förut kunde `search` och `semantic` svara ändå när felet gällde en annan användare, och `eval` läste aldrig `username`.
+
+**Kvar:** rapporten och `check_leaks.py` läser användarna från rådata och ger fortfarande en traceback när de är trasiga. `check_leaks.py` ger det också för en trasig datafil. De krascherna står som kända fel i `tests/test_malformed_input.py`.
+
+**Kontroll:** `test_malformed_input_gives_no_traceback` i `tests/test_malformed_input.py` kör varje kommando med tolv trasiga indata. `test_invalid_users_exit_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py` låser texten och exit-koden, och `test_a_folder_as_cache_stops_embed_before_any_request` i `tests/test_embeddings.py` låser att inget skickas. Mutanten `invalid-users-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
