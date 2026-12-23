@@ -50,6 +50,8 @@ mutants=(
     "key-changed-after-timeout|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if last_failure != \"ReadTimeout\" else {\"Authorization\": f\"Bearer {api_key[:-1]}\"},"
     "wrong-host-after-429|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if \"429\" not in str(last_failure) else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
     "key-dropped-after-429|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if \"429\" not in str(last_failure) else {},"
+    "wrong-host-after-no-answer|$E|                OPENAI_EMBEDDINGS_URL, headers=headers,|                OPENAI_EMBEDDINGS_URL if last_failure != \"RemoteProtocolError\" else \"https://api.openai.com.example/v1/embeddings\", headers=headers,"
+    "key-dropped-after-no-answer|$E|OPENAI_EMBEDDINGS_URL, headers=headers,|OPENAI_EMBEDDINGS_URL, headers=headers if last_failure != \"RemoteProtocolError\" else {},"
     "body-in-traceback|$E|fel form ({error.error_count()} fel)\"
         raise EmbeddingError(msg) from None|fel form ({error.error_count()} fel)\"
         raise EmbeddingError(msg)"
