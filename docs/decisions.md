@@ -515,7 +515,7 @@ Ett godkänt svar är ett svar som `ask` hade skrivit ut. Avvisade svar och fall
 
 **Facit kommer inte från svaret:** `evaluation.py` får veta vilka `chunk_id` ett svar citerar och räknar själv ut måldokumentet och vem som får se det, från `allowed_groups`. Modulen ligger under `answer` i lagren och får inte importera den.
 
-**Varje läge har sitt eget avsnitt i `reports/eval.md`:** `eval` byter ut "Hämtning" och `eval --answers` byter ut "Svar". Resten av texten i filen ligger kvar. Ett avsnitt som saknas läggs sist, och mellan två avsnitt blir det alltid en tom rad. Filen läses när körningen är klar och byts ut i ett steg. Har en annan körning ändrat filen under skrivningen läses den om, så att båda körningarnas avsnitt finns kvar.
+**Varje läge har sitt eget avsnitt i `reports/eval.md`:** `eval` byter ut "Hämtning" och `eval --answers` byter ut "Svar". Ett avsnitt slutar före nästa rad som börjar med `# ` eller `## `, eller i slutet av filen. Egen text inne i avsnittet byts ut med det, och texten utanför ligger kvar. Ett avsnitt som saknas läggs sist, och en tom rad skiljer det nya avsnittet från texten runt det. Filen läses när körningen är klar och byts ut i ett steg. Har en annan körning ändrat filen under skrivningen läses den om, så att båda körningarnas avsnitt finns kvar.
 
 **En lucka är kvar:** sparar en annan körning mellan den sista läsningen och bytet försvinner dess avsnitt. Mellan dem ligger inget arbete, varken anrop eller skrivning. Ett fillås hade stängt luckan, men det görs på olika sätt i Windows och Unix. Det är inte värt koden när en operatör kör kommandot för hand.
 

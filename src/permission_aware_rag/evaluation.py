@@ -219,11 +219,9 @@ def build_answer_section(
 
 
 def with_section(saved: str, section: str) -> str:
-    before, *saved_sections = re.split(r"^(?=## )", saved, flags=re.MULTILINE)
-    parts = [
-        before.rstrip("\n") or TITLE, *[part.rstrip("\n") for part in saved_sections],
-    ]
-    headings = [part.partition("\n")[0] for part in parts]
-    heading = section.partition("\n")[0]
-    position = headings.index(heading) if heading in headings else len(parts)
-    return "\n\n".join([*parts[:position], section, *parts[position + 1 :]])
+    heading = re.escape(section.partition("\n")[0])
+    saved_section = rf"^{heading}$(?:\n(?!##? ).*)*"
+    before, *after = re.split(saved_section, saved, maxsplit=1, flags=re.MULTILINE)
+    parts = [part.strip("\n") for part in (before, section, *after)]
+    text = "\n\n".join(part for part in parts if part)
+    return f"{TITLE}\n\n{text}" if text.startswith("## ") else text
