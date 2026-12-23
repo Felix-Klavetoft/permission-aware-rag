@@ -27,3 +27,20 @@
 | 5 | 0.60 | 0.311 | 1.000 | 1.311 |
 
 Bäst: top_k 3 och tröskel 0.50
+
+## Svar
+
+- Svarsmodell: claude-haiku-5-5
+- Embeddingsmodell: text-embedding-3-small
+- top_k: 3
+- Tröskel: 0.50
+- Frågor: 30
+- Användare: 7
+- Fall med synligt måldokument: 103
+- Fall med osynligt måldokument: 107
+
+| Mått | Andel |
+| --- | ---: |
+| Godkända svar när måldokumentet är synligt | 0.845 |
+| Godkända svar som citerar måldokumentet när det är synligt | 0.825 |
+| "Inget underlag för frågan" när måldokumentet är osynligt | 0.897 |
