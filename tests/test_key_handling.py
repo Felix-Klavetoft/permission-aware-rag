@@ -1,0 +1,215 @@
+import json
+import logging
+import re
+import traceback
+from dataclasses import dataclass, field
+from functools import partial
+from typing import override
+lazy from collections.abc import Callable
+
+import httpcore
+import pytest
+
+from permission_aware_rag.embeddings import EmbeddingError, embed_texts
+from permission_aware_rag.llm import LLMError, create_message
+from tests.conftest import API_KEY, ROOT, key_fragments_in, no_sleep
+
+TEXT = "HEMLIG-CHUNK"
+AUTHORIZATION = re.compile(rb"^authorization: (.*)\r$", re.IGNORECASE | re.MULTILINE)
+
+
+@dataclass
+class Client:
+    call: Callable[[str], object]
+    error: type[Exception]
+    host: str
+    answer: dict[str, object]
+
+
+CLIENTS = {
+    "embeddings": Client(
+        partial(embed_texts, [TEXT]),
+        EmbeddingError,
+        "api.openai.com",
+        {
+            "data": [{"index": 0, "embedding": [1.0] * 1536}],
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        },
+    ),
+    "llm": Client(
+        partial(create_message, TEXT, [TEXT], {}),
+        LLMError,
+        "api.anthropic.com",
+        {
+            "content": [],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        },
+    ),
+}
+PLACES = ("traceback", "output", "log")
+KNOWN_LEAK = ("embeddings", "log")
+
+
+def http(status: int, body: object) -> bytes:
+    content = json.dumps(body).encode()
+    head = f"HTTP/1.1 {status} X\r\ncontent-length: {len(content)}\r\n\r\n"
+    return head.encode() + content
+
+
+@dataclass(repr=False)
+class Connection(httpcore.NetworkStream):
+    host: str
+    port: int
+    answer: bytes | Exception
+    written: bytes = b""
+
+    @override
+    def start_tls(self, *_args: object, **_options: object) -> httpcore.NetworkStream:
+        return self
+
+    @override
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.written += buffer
+
+    @override
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    @override
+    def close(self) -> None:
+        return None
+
+    @property
+    def request(self) -> tuple[str, int, list[bytes]]:
+        return self.host, self.port, AUTHORIZATION.findall(self.written)
+
+
+@dataclass
+class Network:
+    answers: list[bytes | Exception] = field(default_factory=list[bytes | Exception])
+    connections: list[Connection] = field(default_factory=list[Connection])
+
+
+@pytest.fixture
+def network(monkeypatch: pytest.MonkeyPatch) -> Network:
+    network = Network()
+
+    def connect_tcp(
+        _backend: httpcore.SyncBackend, host: str, port: int, **_options: object,
+    ) -> Connection:
+        connection = Connection(host, port, network.answers.pop(0))
+        network.connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    monkeypatch.setattr("time.sleep", no_sleep)
+    return network
+
+
+@dataclass
+class Shown:
+    caplog: pytest.LogCaptureFixture
+    capsys: pytest.CaptureFixture[str]
+
+    def places_with_secrets(self, error: Exception) -> set[str]:
+        texts = (
+            "".join(traceback.format_exception(error)),
+            "".join(self.capsys.readouterr()),
+            self.caplog.text,
+        )
+        return {
+            place
+            for place, text in zip(PLACES, texts, strict=True)
+            if key_fragments_in(text) or TEXT in text
+        }
+
+
+@pytest.fixture
+def shown(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str],
+) -> Shown:
+    caplog.set_level(logging.DEBUG)
+    return Shown(caplog, capsys)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [http(429, {}), http(500, {}), b"", httpcore.ReadTimeout("slow")],
+    ids=["429", "500", "no-answer", "timeout"],
+)
+@pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)
+def test_every_retry_sends_the_same_key_to_the_same_host(
+    network: Network, client: Client, failure: bytes | Exception,
+) -> None:
+    network.answers.extend([failure, failure, http(200, client.answer)])
+
+    client.call(API_KEY)
+
+    assert [connection.request for connection in network.connections] == [
+        (client.host, 443, [f"Bearer {API_KEY}".encode()]),
+    ] * 3
+
+
+@pytest.mark.parametrize("status", [200, 401, 429, 500])
+@pytest.mark.parametrize(
+    "body",
+    [f"{API_KEY} {TEXT}", {"error": {"code": API_KEY, "message": TEXT}}],
+    ids=["text", "error"],
+)
+@pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)
+def test_a_failure_shows_neither_the_key_nor_the_body(
+    network: Network, shown: Shown, client: Client, status: int, body: object,
+) -> None:
+    network.answers.extend([http(status, body)] * 3)
+
+    with pytest.raises(client.error) as caught:
+        client.call(API_KEY)
+
+    assert "httpcore.http11" in {record.name for record in shown.caplog.records}
+    assert shown.places_with_secrets(caught.value) == set()
+
+
+@pytest.mark.parametrize(
+    "ending", ["\n", " ", "\r\nx: y"], ids=["newline", "space", "header"],
+)
+@pytest.mark.parametrize(
+    ("client", "place"),
+    [
+        pytest.param(
+            client,
+            place,
+            id=f"{name}-{place}",
+            marks=pytest.mark.xfail(
+                (name, place) == KNOWN_LEAK,
+                reason="known leak to httpcore's DEBUG log",
+                raises=AssertionError,
+                strict=True,
+            ),
+        )
+        for name, client in CLIENTS.items()
+        for place in PLACES
+    ],
+)
+def test_a_key_that_cannot_be_a_header_is_not_shown(
+    network: Network, shown: Shown, client: Client, place: str, ending: str,
+) -> None:
+    network.answers.extend([http(200, client.answer)] * 3)
+
+    with pytest.raises(client.error) as caught:
+        client.call(API_KEY + ending)
+
+    assert place not in shown.places_with_secrets(caught.value)
+
+
+def test_every_module_that_uses_httpx_is_a_client_here() -> None:
+    package = ROOT / "src" / "permission_aware_rag"
+    modules = [*ROOT.glob("*.py"), *package.rglob("*.py")]
+
+    assert CLIENTS.keys() == {
+        module.stem
+        for module in modules
+        if "httpx" in module.read_text(encoding="utf-8")
+    }
