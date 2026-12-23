@@ -429,7 +429,7 @@ Ett avvisat svar ger ett fast felmeddelande på stderr, tom stdout och exit 2. M
 | `users` saknas eller är inte en lista av objekt, `username` är inte en sträng med minst ett tecken, eller `groups` är inte en lista med strängar | `Användarna kunde inte läsas: <fel>` |
 | Datafilen har något annat än ett objekt överst | `Filen '<sökväg>' har inte ett JSON-objekt överst.` |
 | JSON-läsaren klarar inte datafilen | `Filen '<sökväg>' kunde inte läsas.` |
-| Cachefilen finns men går inte att öppna, till exempel för att den är en mapp | `Embedding misslyckades: cachen '<sökväg>' kunde inte läsas` |
+| Cachefilen går inte att öppna av något annat skäl än att den saknas, till exempel för att den är en mapp eller för att mappen `.cache` saknar rättigheter | `Embedding misslyckades: cachen '<sökväg>' kunde inte läsas` |
 
 En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar till exempel inte 200 000 nästlade listor eller ett heltal med 4 301 siffror. En cachefil med något sådant räknas som tom, så `embed` bygger om den och de andra kommandona svarar `Kör embed först`.
 
@@ -439,8 +439,10 @@ En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar t
 
 **Beteendeändringar:**
 - Indata i tabellen gav förut ofta en traceback i `search`, `semantic` och `eval`. För datafilen gällde det också `embed` och rapporten, och för cachen också `embed` och `check_leaks.py`. `check_leaks.py` skriver cachens fel på stdout, efter `FEL embedding misslyckades: `.
+- När `.cache` saknade rättigheter eller var en fil räknades cachen förut som tom. `semantic`, `eval` och `check_leaks.py` svarade `Kör embed först`, och `semantic` svarade `0 träffar` till en användare utan synliga chunkar, efter ett anrop till OpenAI. `embed` skickade ett anrop och gav sedan en traceback.
+- En cachefil som är en länk till sig själv ersattes förut av `embed`. Nu stoppar den varje kommando som läser cachen.
 - En enda trasig användare stoppar nu `search`, `semantic` och `eval`, som ett trasigt dokument redan gjorde. Förut kunde de svara ändå, till exempel när felet gällde en annan användare än den som frågade.
 
 **Kvar:** rapporten och `check_leaks.py` läser användarna från rådata och ger fortfarande en traceback när de är trasiga. `check_leaks.py` ger det också för en trasig datafil. De krascherna står som kända fel i `tests/test_malformed_input.py`.
 
-**Kontroll:** `test_malformed_input_gives_no_traceback` i `tests/test_malformed_input.py` kör varje kommando med trasiga indata. `test_invalid_users_exit_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py` låser texten och exit-koden, och `test_a_folder_as_cache_stops_embed_before_any_request` i `tests/test_embeddings.py` låser att inget skickas. Mutanten `invalid-users-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
+**Kontroll:** `test_malformed_input_gives_no_traceback` i `tests/test_malformed_input.py` kör varje kommando med trasiga indata. `test_invalid_users_exit_with_one` och `test_unreadable_file_exits_with_one` i `tests/test_cli.py` låser texten och exit-koden, och `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` i `tests/test_malformed_input.py` låser att inget skickas när cachen är en mapp eller ligger i en mapp utan rättigheter. Mutanten `invalid-users-exits-zero` i `scripts/lock_mutants.sh` låser exit-koden.
