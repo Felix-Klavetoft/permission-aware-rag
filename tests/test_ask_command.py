@@ -281,6 +281,7 @@ def test_the_limits_are_the_best_pair_of_the_committed_measurement() -> None:
 
 VALID = (VACATION_ID, "25 dagar semester")
 VALID_TEXT = excerpts_text(VALID)
+INVENTED_TEXT = excerpts_text((VACATION_ID, "30 dagar semester"))
 INVALID_TEXTS = {
     "empty-text": "",
     "not-json": "Du har 25 dagar semester.",
@@ -299,6 +300,12 @@ INVALID_TEXTS = {
     "empty-quote": excerpts_text((VACATION_ID, "")),
     "blank-quote": excerpts_text((VACATION_ID, "\n")),
     "invalid-after-valid": excerpts_text(VALID, (VACATION_ID, "30 dagar semester")),
+    "invalid-list-before-a-valid-one": f"{INVENTED_TEXT[:-1]}, {VALID_TEXT[1:]}",
+    "invalid-quote-before-a-valid-one": VALID_TEXT.replace(
+        '"quote"', '"quote": "30 dagar semester", "quote"',
+    ),
+    "nested-lists": "[" * 200_000 + "]" * 200_000,
+    "a-long-number": "9" * 4301,
 }
 
 
