@@ -138,6 +138,7 @@ UNSENDABLE = "Ett dokument har tecken som inte går att skicka\n"
 TITLE = "# Mätning"
 LAST_RETRIEVAL_SECTION = "## Hämtning\n\nförra hämtningen"
 LAST_ANSWERS_SECTION = "## Svar\n\nförra svaren"
+OWN_TEXT = "# Egna anteckningar\n\negen rad"
 LAST_SAVED = f"{TITLE}\n\n{LAST_RETRIEVAL_SECTION}"
 RETRIEVAL: list[str] = []
 ANSWERS = ["--answers"]
@@ -317,8 +318,9 @@ def section_in(output: str) -> str:
     [
         saved_text(LAST_RETRIEVAL_SECTION, LAST_ANSWERS_SECTION),
         saved_text(LAST_ANSWERS_SECTION, LAST_RETRIEVAL_SECTION),
+        saved_text(LAST_RETRIEVAL_SECTION, OWN_TEXT, LAST_ANSWERS_SECTION, OWN_TEXT),
     ],
-    ids=["retrieval-first", "answers-first"],
+    ids=["retrieval-first", "answers-first", "text-of-your-own-after-each"],
 )
 def test_each_mode_replaces_only_its_own_section(
     openai: FakeOpenAI, eval_app: EvalApp, options: list[str], own: str, before: str,

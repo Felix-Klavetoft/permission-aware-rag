@@ -249,6 +249,14 @@ def test_the_sums_are_compared_as_exact_fractions(
             "# Mätning\n\n## Not\n\na\n\n## Svar\n\nförra\n\n## Not\n\nb",
             "# Mätning\n\n## Not\n\na\n\n## Svar\n\nnya\n\n## Not\n\nb",
         ),
+        (
+            "# Mätning\n\n## Svar\n\nförra\n\n# Min rubrik\n\nMin text",
+            "# Mätning\n\n## Svar\n\nnya\n\n# Min rubrik\n\nMin text",
+        ),
+        (
+            "# Mätning\n\n## Svar\n\nförra\n\n## Kör\n\n```\n# kör om\neval\n```",
+            "# Mätning\n\n## Svar\n\nnya\n\n## Kör\n\n```\n# kör om\neval\n```",
+        ),
     ],
     ids=[
         "nothing-saved",
@@ -258,6 +266,8 @@ def test_the_sums_are_compared_as_exact_fractions(
         "text-and-a-section-of-your-own",
         "no-title",
         "two-sections-of-your-own-with-the-same-heading",
+        "text-under-a-top-heading-of-your-own",
+        "a-comment-in-a-code-block-of-your-own",
     ],
 )
 def test_a_section_replaces_only_the_saved_one_with_the_same_heading(
