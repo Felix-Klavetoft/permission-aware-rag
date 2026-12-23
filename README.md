@@ -58,7 +58,7 @@ Then write your own `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in `.env`. Git igno
 
 ## Commands
 
-Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the person who runs the demo, and are not limited to what one user may see. `eval` and `check_leaks.py` work only with the demo data.
+Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the person who runs the demo, and are not limited to what one user may see. The questions that `eval` asks are written for the demo documents, and `check_leaks.py` works only with the demo data.
 
 In the table, `search`, `embed`, `semantic`, `ask`, and `eval` stand for `uv run python main.py data/documents.json` followed by that word. The sections below have the full commands.
 
@@ -118,7 +118,7 @@ Run it once before the commands below. Without it, they stop with `Kör embed f�
 uv run python main.py data/documents.json semantic --user per.vall --query "Vad räknar bolaget med att lägga på bränsle nästa år?" --top-k 3
 ```
 
-The question means "What does the company expect to spend on fuel next year?" Each line has the similarity, the chunk ID, and the first 80 characters of the chunk. The last line is the number of hits. `--top-k` is the highest number of hits, and the default is 5. `semantic` does not use the limit of 0.50.
+The question means "What does the company expect to spend on fuel next year?" Each line has the similarity, the chunk ID, and the start of the chunk. The last line is the number of hits. `--top-k` is the highest number of hits, and the default is 5. `semantic` does not use the limit of 0.50.
 
 ### Ask a question
 
@@ -137,7 +137,7 @@ Ask the same question as `--user revisor.extern`, who may not see the document a
 
 If the output is `Svaret från modellen avvisades` ("The answer from the model was rejected") and a list of possible reasons, Claude's answer did not pass the check. That also happens when the chunks are similar to the question but Claude finds no quote that answers it.
 
-`ask` exits with 0 for an answer and for `Inget underlag för frågan`. It exits with 2 for a rejected answer or a missing argument, and with 1 for other errors, such as an unknown user or a missing key.
+`ask` exits with 0 for an answer and for `Inget underlag för frågan`. It exits with 2 for a rejected answer and for a missing or unknown argument, and with 1 for other errors, such as an unknown user or a missing key.
 
 ### Measure the search and the answers
 
