@@ -29,12 +29,15 @@ from tests.conftest import (
     overlap_the_next_save_under_reports,
 )
 
+pytestmark = pytest.mark.usefixtures("anthropic")
+
 MAIN = ["main.py", str(DATA_FILE)]
 EMBED = [*MAIN, "embed"]
 SEMANTIC = [*MAIN, "semantic", "--user", "per.vall", "--query", "a"]
+ASK = [*MAIN, "ask", "--user", "per.vall", "--query", "a"]
 EVAL = [*MAIN, "eval"]
 CHECK_LEAKS = ["check_leaks.py"]
-API_COMMANDS = [EMBED, SEMANTIC, EVAL, CHECK_LEAKS]
+API_COMMANDS = [EMBED, SEMANTIC, ASK, EVAL, CHECK_LEAKS]
 EVAL_QUESTIONS = [case["query"] for case in load_eval_data()["cases"]]
 SEEN_BY_PER_ONLY = "DOC-016-p15-c0"
 SEEN_BY_NOBODY = "DOC-019-p18-c0"
@@ -444,7 +447,7 @@ def test_the_key_comes_from_the_environment_before_dotenv(
 
     assert result.code == 0
     expected_path = ROOT / ".env" if api_command == CHECK_LEAKS else None
-    assert dotenv_key.paths == [expected_path]
+    assert set(dotenv_key.paths) == {expected_path}
     requests = dotenv_key.openai.requests
     assert {request["headers"]["Authorization"] for request in requests} == {
         f"Bearer {key}",
@@ -460,7 +463,7 @@ def test_search_lists_visible_chunks(run_script: ScriptRunner) -> None:
 
 
 @pytest.mark.usefixtures("no_dotenv")
-@pytest.mark.parametrize("command", ["search", "semantic"])
+@pytest.mark.parametrize("command", ["search", "semantic", "ask"])
 def test_an_unknown_user_exits_with_one_before_the_key_is_read(
     run_script: ScriptRunner,
     command: str,
@@ -470,7 +473,7 @@ def test_an_unknown_user_exits_with_one_before_the_key_is_read(
     assert (result.code, result.out, result.err) == (1, "", "Okänd användare: okänd\n")
 
 
-@pytest.mark.parametrize("command", ["search", "embed", "semantic", "eval"])
+@pytest.mark.parametrize("command", ["search", "embed", "semantic", "ask", "eval"])
 def test_invalid_documents_exit_with_one(
     openai: FakeOpenAI,
     run_script: ScriptRunner,
@@ -479,7 +482,7 @@ def test_invalid_documents_exit_with_one(
 ) -> None:
     data = clean_data()
     data["documents"][0]["size_kb"] = "1"
-    needs_a_user = command in {"search", "semantic"}
+    needs_a_user = command in {"search", "semantic", "ask"}
     arguments = ["--user", "per.vall", "--query", "a"] if needs_a_user else []
 
     result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
@@ -496,7 +499,12 @@ def test_invalid_documents_exit_with_one(
 @pytest.mark.parametrize("empty_key", [False, True])
 @pytest.mark.parametrize(
     "command",
-    [["embed"], ["semantic", "--user", "per.vall", "--query", "a"], ["eval"]],
+    [
+        ["embed"],
+        ["semantic", "--user", "per.vall", "--query", "a"],
+        ["ask", "--user", "per.vall", "--query", "a"],
+        ["eval"],
+    ],
 )
 def test_api_commands_need_a_key_before_they_read_the_documents(
     run_script: ScriptRunner,
@@ -552,8 +560,11 @@ def test_semantic_shows_top_k_hits_and_five_by_default(
         ["search", "--user", "per.vall"],
         ["semantic", "--query", "a"],
         ["semantic", "--user", "per.vall"],
+        ["ask", "--query", "a"],
+        ["ask", "--user", "per.vall"],
         ["search", "--user", "per.vall", "--query", "a", "--bogus"],
         ["semantic", "--user", "per.vall", "--query", "a", "--bogus"],
+        ["ask", "--user", "per.vall", "--query", "a", "--top-k", "5"],
         ["--bogus"],
     ],
 )
@@ -620,6 +631,7 @@ def test_semantic_ranks_only_what_the_user_may_see(run_script: ScriptRunner) -> 
     [
         (EMBED, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
         (SEMANTIC, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
+        (ASK, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
         (EVAL, "", f"Embedding misslyckades: {REJECTED_KEY}\n"),
         (CHECK_LEAKS, f"FEL embedding misslyckades: {REJECTED_KEY}\n", ""),
     ],
@@ -696,8 +708,13 @@ def test_the_key_goes_unchanged_to_openai_only_and_never_to_the_output(
 
 @pytest.mark.parametrize(
     ("command", "questions"),
-    [(SEMANTIC, ["a"]), (EVAL, EVAL_QUESTIONS), (CHECK_LEAKS, EVAL_QUESTIONS)],
-    ids=["semantic", "eval", "check-leaks"],
+    [
+        (SEMANTIC, ["a"]),
+        (ASK, ["a"]),
+        (EVAL, EVAL_QUESTIONS),
+        (CHECK_LEAKS, EVAL_QUESTIONS),
+    ],
+    ids=["semantic", "ask", "eval", "check-leaks"],
 )
 def test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was(
     filled_cache: Path,
@@ -719,10 +736,11 @@ def test_a_search_sends_only_its_questions_and_leaves_the_cache_as_it_was(
     ("command", "visible"),
     [
         (SEMANTIC, CHUNKS_SEEN_BY_PER),
+        (ASK, CHUNKS_SEEN_BY_PER),
         (EVAL, CHUNKS_SEEN_BY_THE_FIRST_USER),
         (CHECK_LEAKS, CHUNKS_SEEN_BY_THE_FIRST_USER),
     ],
-    ids=["semantic", "eval", "check-leaks"],
+    ids=["semantic", "ask", "eval", "check-leaks"],
 )
 def test_an_empty_cache_stops_a_search_before_any_request(
     openai: FakeOpenAI,
@@ -742,7 +760,9 @@ def test_an_empty_cache_stops_a_search_before_any_request(
 
 @pytest.mark.parametrize("vector", UNUSABLE_VECTORS.values(), ids=UNUSABLE_VECTORS)
 @pytest.mark.parametrize(
-    "command", [SEMANTIC, EVAL, CHECK_LEAKS], ids=["semantic", "eval", "check-leaks"],
+    "command",
+    [SEMANTIC, ASK, EVAL, CHECK_LEAKS],
+    ids=["semantic", "ask", "eval", "check-leaks"],
 )
 def test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs(
     filled_cache: Path,
@@ -776,10 +796,11 @@ def test_an_unusable_vector_of_a_visible_chunk_stops_a_search_until_embed_runs(
             [*MAIN, "semantic", "--user", "anna.berg", "--query", "a"],
             SEEN_BY_PER_ONLY,
         ),
+        ([*MAIN, "ask", "--user", "anna.berg", "--query", "a"], SEEN_BY_PER_ONLY),
         (EVAL, SEEN_BY_NOBODY),
         (CHECK_LEAKS, SEEN_BY_NOBODY),
     ],
-    ids=["semantic", "eval", "check-leaks"],
+    ids=["semantic", "ask", "eval", "check-leaks"],
 )
 def test_an_unusable_vector_of_a_hidden_chunk_changes_nothing(
     filled_cache: Path,
@@ -825,19 +846,25 @@ def test_an_unreadable_cache_stops_semantic_until_embed_rebuilds_it(
 
 @pytest.mark.usefixtures("openai")
 @pytest.mark.parametrize(
-    "command",
-    [["search", "--query", "a"], ["semantic", "--query", "a"]],
+    ("command", "out"),
+    [
+        ("search", "0 träffar\n"),
+        ("semantic", "0 träffar\n"),
+        ("ask", "Inget underlag för frågan\n"),
+    ],
 )
 def test_a_user_without_groups_sees_nothing(
     run_script: ScriptRunner,
     tmp_path: Path,
-    command: list[str],
+    command: str,
+    out: str,
 ) -> None:
     result = run_script(
-        "main.py", write_data(tmp_path, clean_data()), *command, "--user", "gäst",
+        "main.py", write_data(tmp_path, clean_data()), command, "--user", "gäst",
+        "--query", "a",
     )
 
-    assert (result.code, result.out, result.err) == (0, "0 träffar\n", "")
+    assert (result.code, result.out, result.err) == (0, out, "")
 
 
 @pytest.fixture
