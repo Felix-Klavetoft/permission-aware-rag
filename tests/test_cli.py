@@ -499,6 +499,25 @@ def test_invalid_documents_exit_with_one(
     assert openai.requests == []
 
 
+@pytest.mark.parametrize("command", ["search", "semantic", "ask", "eval"])
+def test_invalid_users_exit_with_one(
+    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path, command: str,
+) -> None:
+    data = clean_data()
+    data["users"] = [{"username": "per.vall", "groups": "hr"}]
+    arguments = [] if command == "eval" else ["--user", "per.vall", "--query", "a"]
+
+    result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        "Användarna kunde inte läsas: users[0] (per.vall): "
+        "fältet 'groups' måste vara en lista med strängar\n",
+    )
+    assert openai.requests == []
+
+
 @pytest.mark.usefixtures("no_dotenv")
 @pytest.mark.parametrize("empty_key", [False, True])
 @pytest.mark.parametrize(

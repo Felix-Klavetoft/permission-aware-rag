@@ -83,6 +83,8 @@ mutants=(
     index"
     "unknown-user-exits-zero|$M|        _fail(f\"Okänd användare: {username}\")|        write_line(f\"Okänd användare: {username}\", sys.stderr)
         sys.exit(0)"
+    "invalid-users-exits-zero|$M|        _fail(f\"Användarna kunde inte läsas: {error}\")|        write_line(f\"Användarna kunde inte läsas: {error}\", sys.stderr)
+        sys.exit(0)"
     "missing-key-exits-zero|$M|        _fail(f\"{name} saknas i miljön eller .env\")|        write_line(f\"{name} saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)"
     "embed-failure-exits-zero|$M|        _fail(f\"Embedding misslyckades: {error}\")
