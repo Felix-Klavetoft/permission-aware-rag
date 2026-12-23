@@ -101,6 +101,46 @@ mutants=(
     except MissingVectorsError as error:
         write_line(str(error), sys.stderr)
         sys.exit(0)"
+    "ask-key-on-stdout|$M|    write_line(f\"Tokens: {answer.input_tokens} in|    write_line(f\"{anthropic_key} Tokens: {answer.input_tokens} in"
+    "ask-key-stripped|$M|ask_model(query, support, anthropic_key)|ask_model(query, support, anthropic_key.strip())"
+    "ask-keys-swapped|$M|    openai_key = _api_key_or_exit(\"OPENAI_API_KEY\")
+    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")|    openai_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    anthropic_key = _api_key_or_exit(\"OPENAI_API_KEY\")"
+    "ask-cache-in-working-directory|$M|    try:
+        index, query_vector = _index|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
+    try:
+        index, query_vector = _index"
+    "ask-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")|    load_dotenv()
+    if not os.environ.get(\"ANTHROPIC_API_KEY\"):
+        write_line(\"ANTHROPIC_API_KEY saknas i miljön eller .env\", sys.stderr)
+        sys.exit(0)
+    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")"
+    "ask-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
+    try:
+        index|    try:
+        chunks = chunk_all(load_documents(data))
+    except (ValueError, TypeError):
+        sys.exit(0)
+    try:
+        index"
+    "ask-missing-vectors-exits-zero|$M|    try:
+        index, query_vector = _index|    try:
+        index_for_user(chunks, groups, load_cache(CACHE_PATH))
+    except MissingVectorsError as error:
+        write_line(str(error), sys.stderr)
+        sys.exit(0)
+    except UnicodeEncodeError:
+        pass
+    try:
+        index, query_vector = _index"
+    "ask-unsendable-input-exits-zero|$M|        _fail(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\")|        write_line(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\", sys.stderr)
+        sys.exit(0)"
+    "ask-no-support-exits-one|$M|        write_line(\"Inget underlag för frågan\")
+        return|        write_line(\"Inget underlag för frågan\")
+        sys.exit(1)"
+    "ask-api-failure-exits-zero|$M|        _fail(f\"Anropet till Claude misslyckades: {error}\")|        write_line(f\"Anropet till Claude misslyckades: {error}\", sys.stderr)
+        sys.exit(0)"
+    "ask-rejected-answer-exits-one|$M|            code=2,|            code=1,"
     "eval-document-failure-exits-zero|$M|    documents = _documents_or_exit(data)
     groups_per_user|    try:
         documents = load_documents(data)
