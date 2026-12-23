@@ -1,7 +1,7 @@
 import json
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from permission_aware_rag.llm import create_message
 from permission_aware_rag.retrieval import semantic_search
@@ -58,10 +58,18 @@ def _as_part(**fields: str) -> str:
     return json.dumps(fields, ensure_ascii=False)
 
 
+def _without_repeats(fields: list[tuple[str, object]]) -> dict[str, object]:
+    unique = dict(fields)
+    if len(unique) < len(fields):
+        raise RejectedAnswerError
+    return unique
+
+
 def _checked_excerpts(text: str, support: list[Chunk]) -> list[Excerpt]:
     try:
-        excerpts = ModelAnswer.model_validate_json(text, strict=True).excerpts
-    except ValidationError:
+        answer = json.loads(text, object_pairs_hook=_without_repeats)
+        excerpts = ModelAnswer.model_validate(answer, strict=True).excerpts
+    except (ValueError, RecursionError):
         raise RejectedAnswerError from None
     sent_texts = {chunk.chunk_id: chunk.text for chunk in support}
     if not excerpts or not all(
