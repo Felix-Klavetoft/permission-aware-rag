@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ MAIN_ARGUMENTS = {
     "eval": ["eval"],
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
+READ_THE_CACHE = COMMANDS - {"report", "search"}
 CRASH_ON_USERS = {"report", LEAK_CHECK}
 CRASH_ON_THE_KEY = {"semantic", "eval", LEAK_CHECK}
 CRASH_ON_THE_FILE = {LEAK_CHECK}
@@ -96,6 +98,12 @@ def documents(content: object) -> Callable[[App], None]:
 def a_folder_as_cache(app: App) -> None:
     (app.folder / CACHE).unlink()
     (app.folder / CACHE).mkdir()
+
+
+def a_cache_in_a_folder_without_permission(app: App) -> None:
+    (app.folder / CACHE).parent.chmod(0)
+    if os.access(app.folder / CACHE, os.R_OK):
+        pytest.skip("this user reads in a folder with mode 000, as root and Windows do")
 
 
 def a_key_outside_ascii(app: App) -> None:
@@ -172,6 +180,27 @@ def test_malformed_input_gives_no_traceback(app: App, name: str, command: str) -
 
     lines = (result.out + result.err).splitlines()
     assert result.code == 0 or (result.code, len(lines)) == (1, 1)
+
+
+@pytest.mark.parametrize("command", sorted(READ_THE_CACHE))
+@pytest.mark.parametrize(
+    "put_into", [a_folder_as_cache, a_cache_in_a_folder_without_permission],
+)
+def test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request(
+    app: App, openai: FakeOpenAI, put_into: Callable[[App], None], command: str,
+) -> None:
+    sees_nothing = {"username": "per.vall", "groups": []}
+    others = [user for user in DATA["users"] if user["username"] != "per.vall"]
+    documents(DATA | {"users": [*others, sees_nothing]})(app)
+    put_into(app)
+
+    result = app.run(command)
+
+    (app.folder / CACHE).parent.chmod(0o700)
+    message = f"misslyckades: cachen '{app.folder / CACHE}' kunde inte läsas\n"
+    assert (result.code, openai.requests) == (1, [])
+    assert (result.out + result.err).endswith(message)
+    assert (result.out + result.err).count("\n") == 1
 
 
 def test_every_command_is_tried_with_malformed_input(run_script: ScriptRunner) -> None:
