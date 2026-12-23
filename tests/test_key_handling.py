@@ -29,7 +29,7 @@ class Client:
 
 
 CLIENTS = {
-    "embeddings": Client(
+    "src/permission_aware_rag/embeddings.py": Client(
         partial(embed_texts, [TEXT]),
         EmbeddingError,
         "api.openai.com",
@@ -38,7 +38,7 @@ CLIENTS = {
             "usage": {"prompt_tokens": 1, "total_tokens": 1},
         },
     ),
-    "llm": Client(
+    "src/permission_aware_rag/llm.py": Client(
         partial(create_message, TEXT, [TEXT], {}),
         LLMError,
         "api.anthropic.com",
@@ -50,7 +50,7 @@ CLIENTS = {
     ),
 }
 PLACES = ("traceback", "output", "log")
-KNOWN_LEAK = ("embeddings", "log")
+KNOWN_LEAK = ("src/permission_aware_rag/embeddings.py", "log")
 
 
 def http(status: int, body: object) -> bytes:
@@ -237,12 +237,12 @@ def test_a_traceback_is_searched_for_the_key_but_not_its_file_paths(
     assert shown.places_with_secrets(caught.value) == places
 
 
-def test_every_module_that_uses_httpx_is_a_client_here() -> None:
+def test_every_root_or_package_module_that_names_httpx_is_a_client_here() -> None:
     package = ROOT / "src" / "permission_aware_rag"
     modules = [*ROOT.glob("*.py"), *package.rglob("*.py")]
 
     assert CLIENTS.keys() == {
-        module.stem
+        module.relative_to(ROOT).as_posix()
         for module in modules
         if "httpx" in module.read_text(encoding="utf-8")
     }

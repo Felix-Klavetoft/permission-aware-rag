@@ -260,7 +260,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `bash scripts/lock_mutants.sh HEAD` skriver en rad per mutant och ref och avslutar med `LOCK HOLDS` eller `LOCK WEAK`. En mutant som inte går att lägga på eller inte kompilerar räknas som överlevande. En röd testkörning räknas som dödad bara när ett test föll på en assert eller på `pytest.raises`, enligt pytests JUnit-rapport. Ett annat undantag, som en `TypeError` eller ett importfel, ger `other-failure` och räknas inte som dödad.
 
-**Senare:** sedan 2026-12-23 kör `tests/test_key_handling.py` samma kontroller av nyckeln mot varje API-klient. En ny modul som använder httpx måste läggas till i tabellen `CLIENTS` där, annars faller ett test. Låset gäller nu också att varken nyckeln eller svarets text syns i en utskriven traceback när svaret har fel form. En läcka är känd och inte rättad: `embed_texts` skickar en nyckel med otillåtna tecken till httpcore, som skriver den i sin DEBUG-logg. Testet för den är märkt `xfail` och faller när läckan är rättad.
+**Senare:** sedan 2026-12-23 kör `tests/test_key_handling.py` samma kontroller av nyckeln mot varje API-klient. Varje `.py`-fil direkt i repots rot eller någonstans i `src/permission_aware_rag` som nämner httpx måste ha en egen rad i tabellen `CLIENTS` där, annars faller ett test. Testet letar inte i andra mappar, till exempel `scripts/`. Låset gäller nu också att varken nyckeln eller svarets text syns i en utskriven traceback när svaret har fel form. En läcka är känd och inte rättad: `embed_texts` skickar en nyckel med otillåtna tecken till httpcore, som skriver den i sin DEBUG-logg. Testet för den är märkt `xfail` och faller när läckan är rättad.
 
 ## 2026-12-21: Rapporten ligger i paketet
 
