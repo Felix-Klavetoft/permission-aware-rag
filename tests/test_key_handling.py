@@ -50,7 +50,6 @@ CLIENTS = {
     ),
 }
 PLACES = ("traceback", "output", "log")
-KNOWN_LEAK = ("src/permission_aware_rag/embeddings.py", "log")
 
 
 def http(status: int, body: object) -> bytes:
@@ -176,35 +175,20 @@ def test_a_failure_shows_neither_the_key_nor_the_body(
 
 
 @pytest.mark.parametrize(
-    "ending", ["\n", " ", "\r\nx: y"], ids=["newline", "space", "header"],
+    "ending",
+    ["\n", " ", "\r\nx: y", "å"],
+    ids=["newline", "space", "header", "outside-ascii"],
 )
-@pytest.mark.parametrize(
-    ("client", "place"),
-    [
-        pytest.param(
-            client,
-            place,
-            id=f"{name}-{place}",
-            marks=pytest.mark.xfail(
-                (name, place) == KNOWN_LEAK,
-                reason="known leak to httpcore's DEBUG log",
-                raises=AssertionError,
-                strict=True,
-            ),
-        )
-        for name, client in CLIENTS.items()
-        for place in PLACES
-    ],
-)
+@pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)
 def test_a_key_that_cannot_be_a_header_is_not_shown(
-    network: Network, shown: Shown, client: Client, place: str, ending: str,
+    network: Network, shown: Shown, client: Client, ending: str,
 ) -> None:
     network.answers.extend([http(200, client.answer)] * 3)
 
     with pytest.raises(client.error) as caught:
         client.call(API_KEY + ending)
 
-    assert place not in shown.places_with_secrets(caught.value)
+    assert shown.places_with_secrets(caught.value) == set()
 
 
 @pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)

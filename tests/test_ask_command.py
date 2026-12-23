@@ -435,23 +435,17 @@ def test_ask_needs_the_key_for_claude_before_it_reads_the_documents(
 
 
 @pytest.mark.parametrize(
-    ("question", "text", "key"),
-    [
-        ("\udcff", VACATION, API_KEY),
-        (QUESTION, "\ud800", API_KEY),
-        (QUESTION, VACATION, f"{API_KEY}ö"),
-    ],
-    ids=["question", "document", "key"],
+    ("question", "text"),
+    [("\udcff", VACATION), (QUESTION, "\ud800")],
+    ids=["question", "document"],
 )
 def test_an_input_that_cannot_be_sent_gives_one_fixed_line(
     ask_app: AskApp,
     monkeypatch: pytest.MonkeyPatch,
     question: str,
     text: str,
-    key: str,
 ) -> None:
     monkeypatch.setattr(httpx, "post", REAL_HTTPX_POST)
-    monkeypatch.setenv("OPENAI_API_KEY", key)
     ask_app.write_documents([DOCUMENTS[0] | {"text": text}])
 
     result = ask_app.run(question=question)

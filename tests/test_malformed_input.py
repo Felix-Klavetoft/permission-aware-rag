@@ -36,7 +36,6 @@ MAIN_ARGUMENTS = {
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
 READ_THE_CACHE = COMMANDS - {"report", "search"}
 CRASH_ON_USERS = {"report", LEAK_CHECK}
-CRASH_ON_THE_KEY = {"semantic", "eval", LEAK_CHECK}
 CRASH_ON_THE_FILE = {LEAK_CHECK}
 
 DATA = load_data()
@@ -122,7 +121,7 @@ INPUTS = {
         {"report", LEAK_CHECK},
     ),
     "a-folder-as-cache": MalformedInput(a_folder_as_cache, set()),
-    "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, CRASH_ON_THE_KEY),
+    "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, set()),
     "no-documents": MalformedInput(
         documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
         {"report", LEAK_CHECK},

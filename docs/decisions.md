@@ -140,6 +140,10 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Senare:** sedan 2026-12-22 räknas en vektor som inte går att söka med som saknad, både i cachen och i svaret från OpenAI, se "Bara `embed` bygger cachen" nedan.
 
+**Senare:** sedan 2026-12-23 prövar `embed_texts` nyckeln innan något skickas, med samma regel som `create_message`. Nyckeln får bara ha synliga ASCII-tecken. Annars blir felet `nyckeln är tom eller har otillåtna tecken`, utan anrop och utan omförsök. Förut gick nyckeln vidare till httpcore. När den slutade med en radbrytning eller ett mellanslag skrev httpcore hela nyckeln i sin DEBUG-logg, och felet blev `gav upp efter 3 försök: LocalProtocolError`.
+
+Två beteendeändringar följer med. En nyckel som börjar med ett mellanslag, eller har ett inuti, skickades förut och avvisas nu. En nyckel med tecken utanför ASCII gav förut en traceback i `embed`, `semantic`, `eval` och `check_leaks.py`, och `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` i `ask`. Nu ger den det korta felet i alla fem. Regeln står i båda klienterna, och `tests/test_key_handling.py` kör samma otillåtna nycklar mot båda.
+
 ## 2026-12-04: Frågor cachas inte
 
 **Beslut:** Sökfrågan bäddas in med `embed_query`, som anropar `embed_texts` direkt och inte går via `embed_with_cache`. Frågor sparas aldrig i `.cache/`.
@@ -260,7 +264,7 @@ Facit för hela listan av alla användare valdes bort eftersom varje lista måst
 
 **Kontroll:** `bash scripts/lock_mutants.sh HEAD` skriver en rad per mutant och ref och avslutar med `LOCK HOLDS` eller `LOCK WEAK`. En mutant som inte går att lägga på eller inte kompilerar räknas som överlevande. En röd testkörning räknas som dödad bara när ett test föll på en assert eller på `pytest.raises`, enligt pytests JUnit-rapport. Ett annat undantag, som en `TypeError` eller ett importfel, ger `other-failure` och räknas inte som dödad.
 
-**Senare:** sedan 2026-12-23 kör `tests/test_key_handling.py` samma kontroller av nyckeln mot varje API-klient. Varje `.py`-fil direkt i repots rot eller någonstans i `src/permission_aware_rag` som nämner httpx måste ha en egen rad i tabellen `CLIENTS` där, annars faller ett test. Testet letar inte i andra mappar, till exempel `scripts/`. Låset gäller nu också att varken nyckeln eller svarets text syns i en utskriven traceback när svaret har fel form. En läcka är känd och inte rättad: `embed_texts` skickar en nyckel med otillåtna tecken till httpcore, som skriver den i sin DEBUG-logg. Testet för den är märkt `xfail` och faller när läckan är rättad.
+**Senare:** sedan 2026-12-23 kör `tests/test_key_handling.py` samma kontroller av nyckeln mot varje API-klient. Varje `.py`-fil direkt i repots rot eller någonstans i `src/permission_aware_rag` som nämner httpx måste ha en egen rad i tabellen `CLIENTS` där, annars faller ett test. Testet letar inte i andra mappar, till exempel `scripts/`. Låset gäller nu också att varken nyckeln eller svarets text syns i en utskriven traceback när svaret har fel form.
 
 ## 2026-12-21: Rapporten ligger i paketet
 
@@ -414,7 +418,7 @@ Ett avvisat svar ger ett fast felmeddelande på stderr, tom stdout och exit 2. M
 
 **Nycklarna:** `ask` läser `OPENAI_API_KEY` och `ANTHROPIC_API_KEY` innan något skickas, och var och en går bara till sin egen leverantör. En Anthropic-nyckel med otillåtna tecken stoppas däremot först i `create_message`, efter att frågan har gått till OpenAI.
 
-**Fel:** ett misslyckat anrop till Claude ger `Anropet till Claude misslyckades: <orsak>` och exit 1. Om frågan, OpenAI-nyckeln eller texten i ett dokument som användaren får se inte går att koda, skrivs `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka`, med exit 1. `semantic` ger fortfarande en traceback för sådan indata. Det är ett fel som fanns före `ask` och inte rättas här.
+**Fel:** ett misslyckat anrop till Claude ger `Anropet till Claude misslyckades: <orsak>` och exit 1. En OpenAI-nyckel med otillåtna tecken ger `Embedding misslyckades: nyckeln är tom eller har otillåtna tecken` och exit 1. Om frågan eller texten i ett dokument som användaren får se inte går att koda, skrivs `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka`, med exit 1. `semantic` ger fortfarande en traceback för sådan indata. Det är ett fel som fanns före `ask` och inte rättas här.
 
 **Alternativ:** en enda funktion som lämnar ett svar eller `None`. Valdes bort, eftersom läckagetestet och mätningen behöver skilja på "inget underlag" och ett avvisat svar. I stället väljer `find_support` ut underlaget och `ask_model` frågar modellen.
 
