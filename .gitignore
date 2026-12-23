@@ -10,9 +10,9 @@ wheels/
 .venv
 .DS_Store
 
-# Hemligheter och lokalt kladd
+# Secrets and local scratch files
 .env
 scratch/
 
-# Härledd data (vektorer från alla chunks, även Restricted)
+# Derived data (vectors from all chunks, also Restricted ones)
 .cache/
