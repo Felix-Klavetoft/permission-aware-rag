@@ -80,6 +80,43 @@ def embedding_response(texts: list[str], *, reverse: bool = False) -> httpx.Resp
     return httpx.Response(200, json=body)
 
 
+def text_block(text: str) -> dict[str, str]:
+    return {"type": "text", "text": text}
+
+
+def message(**changes: object) -> dict[str, object]:
+    return {
+        "content": [text_block("svar")],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 11, "output_tokens": 7},
+    } | changes
+
+
+def answered(**changes: object) -> httpx.Response:
+    return httpx.Response(200, json=message(**changes))
+
+
+@dataclass
+class FakeAnthropic:
+    answers: list[httpx.Response | Exception] = field(
+        default_factory=list[httpx.Response | Exception],
+    )
+    requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
+    sleeps: list[float] = field(default_factory=list[float])
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0) if self.answers else answered()
+        if isinstance(answer, Exception):
+            raise answer
+        if answer.is_stream_consumed:
+            body = httpx.ByteStream(answer.content)
+            return httpx.Response(
+                answer.status_code, headers=answer.headers, stream=body,
+            )
+        return answer
+
+
 def no_sleep(_seconds: float) -> None:
     return None
 
@@ -150,6 +187,20 @@ def openai(
     monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     monkeypatch.setattr(check_leaks, "CACHE_PATH", cache_file)
     monkeypatch.setenv("OPENAI_API_KEY", API_KEY)
+    return fake
+
+
+@pytest.fixture
+def anthropic(monkeypatch: pytest.MonkeyPatch) -> FakeAnthropic:
+    fake = FakeAnthropic()
+
+    def handle_request(
+        _transport: httpx.HTTPTransport, request: httpx.Request,
+    ) -> httpx.Response:
+        return fake.handle_request(request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
+    monkeypatch.setattr("time.sleep", fake.sleeps.append)
     return fake
 
 

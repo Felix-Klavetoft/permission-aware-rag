@@ -1,7 +1,6 @@
 import gzip
 import json
 import logging
-from dataclasses import dataclass, field
 from typing import Any
 lazy from collections.abc import Iterator
 
@@ -10,7 +9,14 @@ import httpx
 import pytest
 
 from permission_aware_rag.llm import LLMError, LLMResult, create_message
-from tests.conftest import API_KEY, key_fragments_in
+from tests.conftest import (
+    API_KEY,
+    FakeAnthropic,
+    answered,
+    key_fragments_in,
+    message,
+    text_block,
+)
 
 INSTRUCTIONS = "Svara bara med citat."
 QUESTION = "Hur många semesterdagar har jag?"
@@ -26,41 +32,6 @@ NESTED = "[" * 200_000 + "]" * 200_000
 LONG_NUMBER = "1" * 4301
 
 
-@dataclass
-class FakeAnthropic:
-    answers: list[httpx.Response | Exception] = field(
-        default_factory=list[httpx.Response | Exception],
-    )
-    requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
-    sleeps: list[float] = field(default_factory=list[float])
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        answer = self.answers.pop(0) if self.answers else answered()
-        if isinstance(answer, Exception):
-            raise answer
-        if answer.is_stream_consumed:
-            body = httpx.ByteStream(answer.content)
-            return httpx.Response(
-                answer.status_code, headers=answer.headers, stream=body,
-            )
-        return answer
-
-
-@pytest.fixture
-def anthropic(monkeypatch: pytest.MonkeyPatch) -> FakeAnthropic:
-    fake = FakeAnthropic()
-
-    def handle_request(
-        _transport: httpx.HTTPTransport, request: httpx.Request,
-    ) -> httpx.Response:
-        return fake.handle_request(request)
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
-    monkeypatch.setattr("time.sleep", fake.sleeps.append)
-    return fake
-
-
 @pytest.fixture
 def answering_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def connect_tcp(
@@ -71,22 +42,6 @@ def answering_network(monkeypatch: pytest.MonkeyPatch) -> None:
         return httpcore.MockStream([head.encode() + body])
 
     monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
-
-
-def text_block(text: str) -> dict[str, str]:
-    return {"type": "text", "text": text}
-
-
-def message(**changes: object) -> dict[str, object]:
-    return {
-        "content": [text_block("svar")],
-        "stop_reason": "end_turn",
-        "usage": {"input_tokens": 11, "output_tokens": 7},
-    } | changes
-
-
-def answered(**changes: object) -> httpx.Response:
-    return httpx.Response(200, json=message(**changes))
 
 
 def hyphenated(headers: dict[str, str]) -> dict[str, str]:
