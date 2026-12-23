@@ -7,6 +7,14 @@ import pytest
 from tests.conftest import ANTHROPIC_KEY, DATA_FILE, ROOT, load_data
 lazy from tests.conftest import ScriptRunner
 
+STUBBED_ASK = (
+    "scripts/openai_stub.py",
+    str(ROOT / "scripts" / "anthropic_stub.py"),
+    str(ROOT / "main.py"),
+    str(DATA_FILE),
+    *("ask", "--user", "per.vall", "--query"),
+)
+
 
 @pytest.mark.usefixtures("filled_cache")
 def test_the_two_stubs_together_answer_a_question_without_a_real_key(
@@ -18,13 +26,7 @@ def test_the_two_stubs_together_answer_a_question_without_a_real_key(
     monkeypatch.setenv("REQUESTS_FILE", str(requests_file))
     monkeypatch.delenv("MODEL_TEXT", raising=False)
 
-    result = run_script(
-        "scripts/openai_stub.py",
-        str(ROOT / "scripts" / "anthropic_stub.py"),
-        str(ROOT / "main.py"),
-        str(DATA_FILE),
-        *["ask", "--user", "per.vall", "--query", "budget"],
-    )
+    result = run_script(*STUBBED_ASK, "budget")
 
     assert (result.code, result.err) == (0, "")
     *quotes, tokens = result.out.splitlines()
@@ -37,3 +39,22 @@ def test_the_two_stubs_together_answer_a_question_without_a_real_key(
         "https://api.openai.com/v1/embeddings key-unchanged=True batch=1 timeout=30.0",
         "https://api.anthropic.com/v1/messages key-unchanged=True chunks=3",
     ]
+
+
+@pytest.mark.usefixtures("filled_cache")
+def test_a_question_that_cannot_be_sent_leaves_no_request_in_the_log(
+    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests_file = tmp_path / "requests"
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
+    monkeypatch.setenv("REQUESTS_FILE", str(requests_file))
+
+    result = run_script(*STUBBED_ASK, "\udcff")
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        "",
+        "Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\n",
+    )
+    assert not requests_file.exists()
