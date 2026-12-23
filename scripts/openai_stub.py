@@ -29,15 +29,15 @@ def post(
     texts = json["input"]
     expected = "Bearer " + os.environ["OPENAI_API_KEY"]
     key_unchanged = headers["Authorization"] == expected
+    data = [
+        {"index": index, "embedding": fake_vector(text)}
+        for index, text in enumerate(texts)
+    ]
     with Path(os.environ["REQUESTS_FILE"]).open("a", encoding="utf-8") as log:
         log.write(
             f"{url} key-unchanged={key_unchanged} batch={len(texts)}"
             f" timeout={timeout}\n",
         )
-    data = [
-        {"index": index, "embedding": fake_vector(text)}
-        for index, text in enumerate(texts)
-    ]
     body = {"data": data, "usage": {"prompt_tokens": 3, "total_tokens": 3}}
     return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
