@@ -479,6 +479,23 @@ def test_the_answers_are_measured_with_one_call_for_each_question_with_support(
     ]
 
 
+def answer_with_an_empty_list(_request: httpx.Request) -> httpx.Response:
+    return answered(content=[text_block(excerpts_text())])
+
+
+def test_a_rejected_answer_is_neither_approved_nor_without_support(
+    openai: FakeOpenAI, anthropic: FakeAnthropic, eval_app: EvalApp,
+) -> None:
+    eval_app.write_cache(SIMILARITIES_TO_EACH_OF_FIVE_QUESTIONS)
+    openai.responses.append(question_vectors(5))
+    anthropic.reply = answer_with_an_empty_list
+
+    result = eval_app.run(USERS[:2], FIVE_CASES, *ANSWERS)
+
+    shares = re.findall(r"(\d\.\d{3}) \|$", result.out, flags=re.MULTILINE)
+    assert (result.code, shares) == (0, ["0.000", "0.000", "0.750"])
+
+
 def quote_every_chunk(request: httpx.Request) -> httpx.Response:
     _question, *chunks = sent_parts(request)
     text = excerpts_text(*[(chunk["chunk_id"], chunk["text"]) for chunk in chunks])
