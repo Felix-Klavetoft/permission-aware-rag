@@ -438,8 +438,8 @@ En användare utan `groups` har inga grupper, som förut. JSON-läsaren klarar t
 **Varför en mapp inte räknas som en tom cache:** `embed` hade då betalat för alla vektorer och sedan misslyckats med att spara dem.
 
 **Beteendeändringar:**
-- Indata i tabellen gav förut oftast en traceback i `search`, `semantic` och `eval`. För datafilen gällde det också `embed` och rapporten, och för cachen också `embed` och `check_leaks.py`. `check_leaks.py` skriver cachens fel på stdout, efter `FEL embedding misslyckades: `.
-- En enda trasig användare stoppar nu `search`, `semantic` och `eval`, som ett trasigt dokument redan gjorde. Förut kunde `search` och `semantic` svara ändå när felet gällde en annan användare, och `eval` läste aldrig `username`.
+- Indata i tabellen gav förut ofta en traceback i `search`, `semantic` och `eval`. För datafilen gällde det också `embed` och rapporten, och för cachen också `embed` och `check_leaks.py`. `check_leaks.py` skriver cachens fel på stdout, efter `FEL embedding misslyckades: `.
+- En enda trasig användare stoppar nu `search`, `semantic` och `eval`, som ett trasigt dokument redan gjorde. Förut kunde de svara ändå, till exempel när felet gällde en annan användare än den som frågade.
 
 **Kvar:** rapporten och `check_leaks.py` läser användarna från rådata och ger fortfarande en traceback när de är trasiga. `check_leaks.py` ger det också för en trasig datafil. De krascherna står som kända fel i `tests/test_malformed_input.py`.
 
