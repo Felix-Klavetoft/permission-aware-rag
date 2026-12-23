@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -65,7 +65,7 @@ def app(
     run_script: ScriptRunner,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> App:
+) -> Iterator[App]:
     folder = tmp_path / "app"
     (folder / "data").mkdir(parents=True)
     for script in ("main.py", LEAK_CHECK):
@@ -75,7 +75,8 @@ def app(
     app = App(folder, run_script, monkeypatch)
     app.run("embed")
     openai.requests.clear()
-    return app
+    yield app
+    (folder / CACHE).parent.chmod(0o700)
 
 
 @dataclass
@@ -189,14 +190,13 @@ def test_malformed_input_gives_no_traceback(app: App, name: str, command: str) -
 def test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request(
     app: App, openai: FakeOpenAI, put_into: Callable[[App], None], command: str,
 ) -> None:
-    sees_nothing = {"username": "per.vall", "groups": []}
+    sees_nothing = {"username": "per.vall", "groups": ["no such group"]}
     others = [user for user in DATA["users"] if user["username"] != "per.vall"]
     documents(DATA | {"users": [*others, sees_nothing]})(app)
     put_into(app)
 
     result = app.run(command)
 
-    (app.folder / CACHE).parent.chmod(0o700)
     message = f"misslyckades: cachen '{app.folder / CACHE}' kunde inte läsas\n"
     assert (result.code, openai.requests) == (1, [])
     assert (result.out + result.err).endswith(message)
