@@ -24,6 +24,8 @@ import check_leaks
 from permission_aware_rag import embeddings
 from permission_aware_rag.console import write_line
 
+pytest_plugins = ["tests.no_network"]
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "documents.json"
 EVAL_FILE = ROOT / "data" / "eval.json"
