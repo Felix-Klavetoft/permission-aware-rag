@@ -299,6 +299,36 @@ def test_report_flags_each_kind_of_issue(
     )
 
 
+@pytest.mark.parametrize(
+    ("field", "heading"),
+    [("classification", "Per klassning"), ("department", "Per avdelning")],
+)
+def test_report_counts_an_empty_field_with_the_missing_ones(
+    run_script: ScriptRunner, tmp_path: Path, field: str, heading: str,
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    absent = {key: value for key, value in doc.items() if key != field}
+    data["documents"] = [doc | {field: ""}, doc | {field: None}, absent]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert f"## {heading}\n- saknas: 3" in result.out.split("\n\n")
+
+
+@pytest.mark.parametrize("second", [{"id": ""}, {"id": None}])
+def test_report_flags_documents_without_an_id_as_duplicates(
+    run_script: ScriptRunner, tmp_path: Path, second: dict[str, object],
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    data["documents"] = [doc | {"id": ""}, doc | second]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert "## Dubblerat ID\n- saknas" in result.out.split("\n\n")
+
+
 def test_report_counts_chunks(
     run_script: ScriptRunner,
     tmp_path: Path,

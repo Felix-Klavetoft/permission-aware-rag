@@ -21,8 +21,8 @@ DEPARTMENT_GROUPS = {
 def count_by(documents: list[RawDocument], field: str) -> dict[Any, int]:
     counts: dict[Any, int] = {}
     for doc in documents:
-        value = doc.get(field, "saknas")
-        if value is None:
+        value = doc.get(field)
+        if value in (None, ""):
             value = "saknas"
         counts[value] = counts.get(value, 0) + 1
     return counts

@@ -20,7 +20,7 @@
 
 **Access groups:** If `allowed_groups` is missing, `[]` is used, the same value as for an empty access list.
 
-**ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing. A missing `id` is therefore counted under `"saknas"`, and `find_duplicate_ids` flags it if more than one document has no ID. A single missing ID gets no entry of its own in the report.
+**ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing, `None` or `""`. A missing `id` is therefore counted under `"saknas"`, and `find_duplicate_ids` flags it if more than one document has no ID. A single missing ID gets no entry of its own in the report.
 
 **Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it.
 
