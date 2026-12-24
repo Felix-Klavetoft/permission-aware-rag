@@ -332,6 +332,10 @@ def load_a_user(value: str) -> None:
     load_users({"users": [{"username": value, "groups": None}]})
 
 
+def load_a_user_twice(value: str) -> None:
+    load_users({"users": [{"username": value}] * 2})
+
+
 def load_a_case(value: str) -> None:
     load_eval_cases({"cases": [eval_record(case_id=value, query="")]}, [])
 
@@ -380,6 +384,10 @@ def load_a_case_that_names_the_document(value: str) -> None:
             load_a_user,
             "users[0] ({}): fältet 'groups' måste vara en lista med strängar",
         ),
+        (
+            load_a_user_twice,
+            "users[1] ({}): fältet 'username' är samma som i users[0]",
+        ),
         (load_a_case, "cases[0] ({}): fältet 'query' saknas"),
         (load_a_case_twice, "cases[1] ({}): fältet 'case_id' måste vara unikt"),
         (
@@ -397,7 +405,15 @@ def load_a_case_that_names_the_document(value: str) -> None:
             ),
         ),
     ],
-    ids=["id", "username", "case-id", "case-id-twice", "found-id", "document-id"],
+    ids=[
+        "id",
+        "username",
+        "username-twice",
+        "case-id",
+        "case-id-twice",
+        "found-id",
+        "document-id",
+    ],
 )
 def test_an_error_quotes_a_value_on_one_short_line(
     load: Callable[[str], None], message: str, value: str, shown: str,
