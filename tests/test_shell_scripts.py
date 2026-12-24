@@ -1,4 +1,5 @@
 import re
+import shlex
 
 import pytest
 
@@ -98,3 +99,17 @@ def test_no_shell_script_uses_what_macos_lacks() -> None:
     ]
 
     assert offenders == []
+
+
+def test_each_lock_mutant_changes_a_text_that_is_in_one_place() -> None:
+    script = (ROOT / "scripts" / "lock_mutants.sh").read_text(encoding="utf-8")
+    files = dict(re.findall(r"^([A-Z])=(\S+\.py)$", script, re.MULTILINE))
+    mutants = shlex.split(script.partition("\nmutants=(")[2].partition("\n)\n")[0])
+    places: dict[str, int] = {}
+    for mutant in mutants:
+        name, file, old, _ = mutant.split("|", 3)
+        source = (ROOT / files[file.removeprefix("$")]).read_text(encoding="utf-8")
+        places[name] = source.count(old)
+
+    assert places
+    assert {name: count for name, count in places.items() if count != 1} == {}
