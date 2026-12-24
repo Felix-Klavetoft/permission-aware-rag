@@ -189,7 +189,6 @@ def test_report_matches_the_committed_report(
     assert saved.read_text(encoding="utf-8") == committed
 
 
-@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 def test_a_failed_write_leaves_only_the_last_report(
     run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -235,7 +234,6 @@ def folder_as_the_report(reports: Path) -> None:
     (reports / "report.md").mkdir(parents=True)
 
 
-@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 @pytest.mark.parametrize(
     "spoil",
     [

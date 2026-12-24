@@ -222,14 +222,17 @@ def _ask(data: Data, username: str, query: str) -> None:
 def _save_report(
     name: str, current_text: Callable[[], str], newline: str | None = None,
 ) -> None:
-    REPORTS.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=REPORTS) as own_folder:
-        unfinished = Path(own_folder) / name
-        written = None
-        while written != (text := current_text()):
-            unfinished.write_text(text, encoding="utf-8", newline=newline)
-            written = text
-        unfinished.replace(REPORTS / name)
+    try:
+        REPORTS.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=REPORTS) as own_folder:
+            unfinished = Path(own_folder) / name
+            written = None
+            while written != (text := current_text()):
+                unfinished.write_text(text, encoding="utf-8", newline=newline)
+                written = text
+            unfinished.replace(REPORTS / name)
+    except OSError:
+        _fail(f"Filen 'reports/{name}' kunde inte skrivas.")
 
 
 def _saved_evaluation_or_exit() -> str:

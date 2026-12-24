@@ -269,7 +269,6 @@ def test_a_failed_embedding_leaves_the_last_measurement_as_it_was(
     assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
 
 
-@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 @in_both_modes
 def test_a_failed_write_leaves_only_the_last_measurement(
     openai: FakeOpenAI,
@@ -289,7 +288,6 @@ def test_a_failed_write_leaves_only_the_last_measurement(
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
 
-@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
     openai: FakeOpenAI, eval_app: EvalApp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
