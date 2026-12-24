@@ -167,7 +167,7 @@ def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     def cut_short(
         self: Path, data: str, encoding: str, newline: str | None = None,
     ) -> int:
-        if "reports" not in self.parts:
+        if "reports" not in self.parts or not data:
             return write_text(self, data, encoding=encoding, newline=newline)
         write_text(self, data[:5], encoding=encoding, newline=newline)
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
@@ -186,10 +186,14 @@ def refuse_to_replace(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     monkeypatch.setattr(Path, "replace", refuse)
 
 
-def remove_write_permission(path: Path) -> None:
-    path.chmod(0o500 if path.is_dir() else 0o400)
+def _skip_if_writable(path: Path) -> None:
     if os.access(path, os.W_OK):
         pytest.skip("this user writes there anyway, as root and Windows do")
+
+
+def remove_write_permission(path: Path) -> None:
+    path.chmod(0o500 if path.is_dir() else 0o400)
+    _skip_if_writable(path)
 
 
 @contextmanager
@@ -197,8 +201,7 @@ def no_write_permission_in_new_folders(probe: Path) -> Generator[None]:
     before = os.umask(0o200)
     try:
         probe.mkdir()
-        if os.access(probe, os.W_OK):
-            pytest.skip("this user writes there anyway, as root and Windows do")
+        _skip_if_writable(probe)
         yield
     finally:
         os.umask(before)
@@ -213,7 +216,7 @@ def overlap_the_next_save_under_reports(
         self: Path, data: str, encoding: str, newline: str | None = None,
     ) -> int:
         written = write_text(self, data, encoding=encoding, newline=newline)
-        if "reports" in self.parts:
+        if "reports" in self.parts and data:
             monkeypatch.setattr(Path, "write_text", write_text)
             other_run()
         return written

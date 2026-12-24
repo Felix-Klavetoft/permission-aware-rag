@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -20,7 +21,7 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
-from permission_aware_rag.files import check_replaceable
+from permission_aware_rag.files import check_save
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -204,11 +205,22 @@ def _saving(path: Path) -> Generator[None]:
         raise EmbeddingError(msg) from error
 
 
+def _save_trial(trial: Path) -> None:
+    try:
+        save_cache(trial, {})
+    finally:
+        _unfinished(trial).unlink(missing_ok=True)
+
+
 def check_cache_can_be_saved(path: Path) -> None:
+    unfinished = _unfinished(path)
     with _saving(path):
-        check_replaceable(path)
-        with suppress(FileNotFoundError), _unfinished(path).open("r+b"):
-            pass
+        check_save(path, _save_trial)
+        if unfinished.is_symlink():
+            os.close(os.open(unfinished, os.O_WRONLY | os.O_CREAT, 0o666))
+        else:
+            with suppress(FileNotFoundError):
+                os.close(os.open(unfinished, os.O_WRONLY))
 
 
 def save_cache(path: Path, cache: Cache) -> None:

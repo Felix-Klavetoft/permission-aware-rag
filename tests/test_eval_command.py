@@ -512,7 +512,6 @@ def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
 
 
 @in_both_modes
-@pytest.mark.xfail(reason="the check makes no file in its folder", strict=True)
 def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
     openai: FakeOpenAI,
     anthropic: FakeAnthropic,

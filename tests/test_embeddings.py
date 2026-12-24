@@ -343,12 +343,7 @@ def unfinished_file_without_write_permission(cache: Path) -> None:
         folder_without_write_permission,
         folder_that_cannot_be_made,
         folder_as_the_unfinished_file,
-        pytest.param(
-            link_to_a_missing_folder_as_the_unfinished_file,
-            marks=pytest.mark.xfail(
-                reason="the link counts as a missing file", strict=True,
-            ),
-        ),
+        link_to_a_missing_folder_as_the_unfinished_file,
         unfinished_file_without_write_permission,
     ],
 )
@@ -380,14 +375,23 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     assert path.read_text(encoding="utf-8") == "{}"
 
 
-@pytest.mark.xfail(reason="the check opens the file for reading too", strict=True)
-def test_an_unfinished_file_without_read_permission_does_not_stop_embed(
-    openai: FakeOpenAI, tmp_path: Path,
-) -> None:
-    path = tmp_path / "cache.json"
-    unfinished = tmp_path / "cache.json.tmp"
+def file_without_read_permission(unfinished: Path) -> None:
     unfinished.write_text("{", encoding="utf-8")
     unfinished.chmod(0o200)
+
+
+def link_to_a_missing_file(unfinished: Path) -> None:
+    unfinished.symlink_to(unfinished.with_name("missing"))
+
+
+@pytest.mark.parametrize(
+    "leave", [file_without_read_permission, link_to_a_missing_file],
+)
+def test_an_unfinished_file_that_can_be_written_does_not_stop_embed(
+    openai: FakeOpenAI, tmp_path: Path, leave: Callable[[Path], None],
+) -> None:
+    path = tmp_path / "cache.json"
+    leave(tmp_path / "cache.json.tmp")
 
     vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=path)
 
@@ -420,6 +424,26 @@ def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(
     assert len(openai.requests) == 2
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved == {cache_key("a"): fake_vector("a")}
+
+
+def test_a_full_disk_stops_embed_before_any_request_and_leaves_no_file(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    write_text = Path.write_text
+
+    def cut_short(self: Path, data: str, encoding: str) -> int:
+        write_text(self, data[:1], encoding=encoding)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(Path, "write_text", cut_short)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert openai.requests == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(

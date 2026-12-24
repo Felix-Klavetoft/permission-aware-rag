@@ -34,7 +34,7 @@ from permission_aware_rag.evaluation import (
     may_see_target,
     with_section,
 )
-from permission_aware_rag.files import check_replaceable
+from permission_aware_rag.files import check_save
 from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
@@ -219,18 +219,24 @@ def _ask(data: Data, username: str, query: str) -> None:
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
+def _replace_report(
+    path: Path, current_text: Callable[[], str], newline: str | None = None,
+) -> None:
+    path.parent.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as own_folder:
+        unfinished = Path(own_folder) / path.name
+        written = None
+        while written != (text := current_text()):
+            unfinished.write_text(text, encoding="utf-8", newline=newline)
+            written = text
+        unfinished.replace(path)
+
+
 def _save_report(
     name: str, current_text: Callable[[], str], newline: str | None = None,
 ) -> None:
     try:
-        REPORTS.mkdir(exist_ok=True)
-        with TemporaryDirectory(dir=REPORTS) as own_folder:
-            unfinished = Path(own_folder) / name
-            written = None
-            while written != (text := current_text()):
-                unfinished.write_text(text, encoding="utf-8", newline=newline)
-                written = text
-            unfinished.replace(REPORTS / name)
+        _replace_report(REPORTS / name, current_text, newline)
     except OSError:
         _fail(f"Filen 'reports/{name}' kunde inte skrivas.")
 
@@ -246,9 +252,9 @@ def _saved_evaluation_or_exit() -> str:
 
 def _check_evaluation_can_be_saved_or_exit() -> None:
     try:
-        check_replaceable(REPORTS / "eval.md")
-        with TemporaryDirectory(dir=REPORTS):
-            pass
+        check_save(
+            REPORTS / "eval.md", lambda trial: _replace_report(trial, lambda: ""),
+        )
     except OSError:
         _fail("Filen 'reports/eval.md' kunde inte skrivas.")
 
