@@ -150,6 +150,8 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Later:** since 2026-12-24 `embed_texts` retries on `httpx.RequestError`, which includes `httpx.DecodingError`. httpx raises that error, for example, when a response is marked as gzip but is not gzip. After three such responses the error is `gav upp efter 3 försök: DecodingError`. Before, it was a traceback. `httpx.post` raises the error before the client sees the status, so such a response is retried whatever its status.
 
+**Later:** since 2026-12-24 `embed_texts` also retries on `httpx.InvalidURL` and `ValueError`. httpx prepares the next request for every redirect, although `embed_texts` never follows one. It can then raise an error that is not a `RequestError`, for example for `Location: https://xn--/` or for a cookie outside ASCII. After three such responses the error is, for example, `gav upp efter 3 försök: IDNAError`. A response that Python's JSON reader cannot handle, such as 200,000 nested lists, counts as a response that is not JSON. Before, both gave a traceback.
+
 ## 2026-12-04: Questions are not cached
 
 **Decision:** The search question is embedded with `embed_query`, which calls `embed_texts` directly and does not go through `embed_with_cache`. Questions are never saved in `.cache/`.

@@ -84,7 +84,7 @@ class EmbeddingError(Exception):
 def _error_code(response: httpx.Response) -> str | None:
     try:
         code = response.json()["error"]["code"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
     if code is None:
         return None
@@ -116,7 +116,7 @@ def _parse_vectors(
     except ValidationError as error:
         msg = f"status {status}, svaret hade fel form ({error.error_count()} fel)"
         raise EmbeddingError(msg) from None
-    except ValueError:
+    except (ValueError, RecursionError):
         msg = f"status {status}, svaret var inte JSON"
         raise EmbeddingError(msg) from None
     if len(parsed.data) != len(texts):
@@ -149,7 +149,7 @@ def embed_texts(
             response = httpx.post(
                 OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout,
             )
-        except httpx.RequestError as error:
+        except (httpx.RequestError, httpx.InvalidURL, ValueError) as error:
             last_failure = type(error).__name__
         else:
             last_failure = _retryable_failure(response)

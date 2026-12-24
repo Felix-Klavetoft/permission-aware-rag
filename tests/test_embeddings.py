@@ -127,6 +127,8 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
         (error_response(401, "invalid_api_key"), "status 401, kod invalid_api_key"),
         (error_response(401, "a" * 64), f"status 401, kod {'a' * 64}"),
         (error_response(400, None), "status 400, kod None"),
+        (httpx.Response(400, text=NESTED_LISTS), "status 400, kod None"),
+        (httpx.Response(200, text=NESTED_LISTS), "status 200, svaret var inte JSON"),
         (
             httpx.Response(401, json={"error": {"message": API_KEY}}),
             "status 401, kod None",
@@ -175,6 +177,7 @@ def test_a_permanent_failure_fails_at_once_without_the_key_or_the_body(
         httpx.Response(429, json={"error": {"code": {"key": API_KEY}}}),
         error_response(500, None),
         httpx.Response(503, content=b""),
+        httpx.Response(503, text=NESTED_LISTS),
         httpx.ConnectError("refused"),
         httpx.DecodingError("incorrect header check"),
     ],
@@ -191,25 +194,39 @@ def test_transient_failures_are_retried(
     assert len(openai.requests) == 2
 
 
+@pytest.mark.parametrize(
+    ("status", "headers", "error"),
+    [
+        (200, {"Content-Encoding": "gzip"}, "DecodingError"),
+        (302, {"Location": "http://x:abc/"}, "RemoteProtocolError"),
+        (302, {"Location": "https://xn--/"}, "IDNAError"),
+        (302, {"Location": "xn--::1"}, "InvalidURL"),
+        (302, {"Location": ":https://["}, "ValueError"),
+        (302, {"Location": "/", "Set-Cookie": "a=ö; Path=/"}, "UnicodeEncodeError"),
+    ],
+)
 def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
-    network: FakeNetwork, capsys: pytest.CaptureFixture[str],
+    network: FakeNetwork,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    headers: dict[str, str],
+    error: str,
 ) -> None:
+    sent = headers.items()
     network.answers.extend(
         httpx.Response(
-            200,
-            headers={"Content-Encoding": "gzip"},
+            status,
+            headers=[(name.encode(), value.encode()) for name, value in sent],
             stream=httpx.ByteStream(b"not gzip"),
         )
         for _ in range(3)
     )
 
-    with pytest.raises(
-        EmbeddingError, match=r"^gav upp efter 3 försök: DecodingError$",
-    ):
+    with pytest.raises(EmbeddingError, match=rf"^gav upp efter 3 försök: {error}$"):
         embed_texts(["a"], API_KEY)
 
     assert capsys.readouterr().err.splitlines() == [
-        f"försök {attempt}/3 misslyckades: DecodingError" for attempt in (1, 2, 3)
+        f"försök {attempt}/3 misslyckades: {error}" for attempt in (1, 2, 3)
     ]
     assert [str(request.url) for request in network.requests] == [
         OPENAI_EMBEDDINGS_URL,
