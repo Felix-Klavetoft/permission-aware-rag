@@ -12,11 +12,10 @@ def make_folder_if_missing(path: Path) -> None:
 
 
 def make_new_file_beside[T](path: Path, make: Callable[[Path], T]) -> tuple[Path, T]:
-    for extra in range(NAME_TRIES):
-        new = path.with_name(uuid4().hex[: len(path.name) + extra])
-        if new.name != path.name.lower():
-            with suppress(FileExistsError):
-                return new, make(new)
+    for _ in range(NAME_TRIES):
+        new = path.with_name(f"{path.name}.{uuid4().hex[:3]}")
+        with suppress(FileExistsError):
+            return new, make(new)
     raise FileExistsError(path)
 
 

@@ -21,7 +21,7 @@ from tests.conftest import (
     OCCUPANTS,
     ROOT,
     answered,
-    draw_the_same_digits_each_time,
+    draw_one_name_in_a_row,
     excerpts_text,
     fill_the_disk,
     folder_that_puts_a_file_at_the_path_limit,
@@ -586,10 +586,9 @@ def test_the_check_of_eval_leaves_a_file_that_was_there(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    digits = draw_the_same_digits_each_time(monkeypatch)
     someone_elses = eval_app.folder / "someone-elses"
     someone_elses.write_text("a note", encoding="utf-8")
-    occupy(eval_app.saved.with_name(digits[: len(eval_app.saved.name)]))
+    occupy(draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=1))
     before = look_at(eval_app.saved.parent)
 
     result = eval_app.run(USERS, CASES, *options)
@@ -610,19 +609,14 @@ def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
     options: list[str],
 ) -> None:
     eval_app.write_cache()
-    digits = draw_the_same_digits_each_time(monkeypatch)
-    notes = [
-        eval_app.saved.with_name(digits[:length])
-        for length in range(len(eval_app.saved.name), len(digits) + 1)
-    ]
-    for note in notes:
-        note.write_text("a note", encoding="utf-8")
+    note = draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=100)
+    note.write_text("a note", encoding="utf-8")
 
     result = eval_app.run(USERS, CASES, *options)
 
     assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
     assert (openai.requests, anthropic.requests) == ([], [])
-    assert {note.read_text(encoding="utf-8") for note in notes} == {"a note"}
+    assert note.read_text(encoding="utf-8") == "a note"
 
 
 @in_both_modes
@@ -634,8 +628,7 @@ def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    digits = draw_the_same_digits_each_time(monkeypatch)
-    note = eval_app.saved.with_name(digits[: len(eval_app.saved.name)])
+    note = draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=2)
     note.write_text("a note", encoding="utf-8")
 
     def no_hard_links(_self: Path, _target: Path) -> None:

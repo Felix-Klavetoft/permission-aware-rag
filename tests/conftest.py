@@ -6,13 +6,14 @@ import os
 import runpy
 import shutil
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
+from itertools import repeat
 from pathlib import Path
 from typing import IO, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import dotenv
 import httpx
@@ -300,10 +301,18 @@ def look_at(folder: Path) -> dict[str, tuple[int, ...]]:
     }
 
 
-def draw_the_same_digits_each_time(monkeypatch: pytest.MonkeyPatch) -> str:
+def draw_one_name_in_a_row(
+    monkeypatch: pytest.MonkeyPatch, path: Path, times: int,
+) -> Path:
     drawn = UUID("abc1234b-cd34-41fd-b10a-46b38e3045f1")
-    monkeypatch.setattr("permission_aware_rag.files.uuid4", lambda: drawn)
-    return drawn.hex
+
+    def draws() -> Iterator[UUID]:
+        while True:
+            yield from repeat(drawn, times)
+            yield uuid4()
+
+    monkeypatch.setattr("permission_aware_rag.files.uuid4", partial(next, draws()))
+    return path.with_name(f"{path.name}.abc")
 
 
 @pytest.fixture

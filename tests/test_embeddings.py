@@ -29,6 +29,7 @@ from tests.conftest import (
     NESTED_LISTS,
     OCCUPANTS,
     FakeOpenAI,
+    draw_one_name_in_a_row,
     embedding_response,
     fake_vector,
     fill_the_disk,
@@ -43,7 +44,6 @@ from tests.conftest import (
     watch_the_writes,
 )
 
-SAVES_THAT_DRAW_EVERY_DIGIT = 256
 VECTOR = [1.0] * 1536
 FAKE_ONES = [1.0] * FAKE_DIMENSIONS
 
@@ -460,11 +460,11 @@ def test_what_an_older_version_left_at_its_temporary_file_does_not_matter(
 
 
 @pytest.mark.usefixtures("openai")
-def test_the_longest_path_that_a_cache_can_have_does_not_stop_embed(
+def test_the_longest_path_that_a_save_of_the_cache_can_use_does_not_stop_embed(
     tmp_path: Path,
 ) -> None:
-    name = Path("cache.json")
-    path = folder_that_puts_a_file_at_the_path_limit(tmp_path, name) / name
+    folder = folder_that_puts_a_file_at_the_path_limit(tmp_path, Path("cache.json.123"))
+    path = folder / "cache.json"
 
     embed_with_cache(["a"], API_KEY, cache_path=path)
 
@@ -502,14 +502,16 @@ def test_two_saves_at_the_same_time_both_succeed(
 
 @pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
 def test_embed_leaves_every_file_that_was_there(
-    openai: FakeOpenAI, tmp_path: Path, occupy: Callable[[Path], object],
+    openai: FakeOpenAI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    occupy: Callable[[Path], object],
 ) -> None:
     folder = tmp_path / "notes"
     folder.mkdir()
     someone_elses = tmp_path / "someone-elses"
     someone_elses.write_text("a note", encoding="utf-8")
-    for digit in "0123456789abcdef":
-        occupy(folder / digit)
+    occupy(draw_one_name_in_a_row(monkeypatch, folder / "v", times=1))
     before = look_at(folder)
 
     embed_with_cache(["a", "b"], API_KEY, cache_path=folder / "v", batch_size=1)
@@ -522,9 +524,6 @@ def test_embed_leaves_every_file_that_was_there(
     assert someone_elses.read_text(encoding="utf-8") == "a note"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="the unfinished cache can have the name of another cache",
-)
 @pytest.mark.parametrize("other_saves_at", [1, 2], ids=["check", "save"])
 @pytest.mark.usefixtures("openai")
 def test_embed_leaves_the_caches_that_other_runs_save_meanwhile(
@@ -547,32 +546,16 @@ def test_embed_leaves_the_caches_that_other_runs_save_meanwhile(
     assert saved == others | own
 
 
-def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> None:
-    paths = [
-        tmp_path / str(number) / name
-        for number in range(SAVES_THAT_DRAW_EVERY_DIGIT)
-        for name in ("a", "A")
-    ]
-
-    for path in paths:
-        save_cache(path, {"a": VECTOR})
-
-    assert [path for path in paths if load_cache(path) != {"a": VECTOR}] == []
-
-
-@pytest.mark.parametrize("name", ["a", "A"])
-def test_an_unfinished_cache_never_has_the_name_of_the_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str,
+def test_an_unfinished_cache_is_not_at_the_name_of_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path = tmp_path / name
+    path = tmp_path / "cache.json"
     seen: list[bool] = []
     watch_the_writes(monkeypatch, tmp_path, lambda: seen.append(path.exists()))
 
-    for _save in range(SAVES_THAT_DRAW_EVERY_DIGIT):
-        save_cache(path, {"a": VECTOR})
-        path.unlink(missing_ok=True)
+    save_cache(path, {"a": VECTOR})
 
-    assert seen == [False] * SAVES_THAT_DRAW_EVERY_DIGIT
+    assert seen == [False]
 
 
 def test_a_name_that_another_run_takes_after_the_save_stays_with_that_run(

@@ -71,7 +71,7 @@ mutants=(
     "semantic-cache-in-working-directory|$M|groups, load_cache(CACHE_PATH))|groups, load_cache(Path(\".cache/embeddings.json\")))"
     "eval-cache-in-working-directory|$M|cache = load_cache(CACHE_PATH)|cache = load_cache(Path(\".cache/embeddings.json\"))"
     "reports-in-working-directory|$M|REPORTS = Path(__file__).parent / \"reports\"|REPORTS = Path(\"reports\")"
-    "temporary-cache-file-in-working-directory|$F|new = path.with_name(uuid4().hex[: len(path.name) + extra])|new = Path(uuid4().hex[: len(path.name) + extra])"
+    "temporary-cache-file-in-working-directory|$F|new = path.with_name(f\"{path.name}.{uuid4().hex[:3]}\")|new = Path(f\"{path.name}.{uuid4().hex[:3]}\")"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"
