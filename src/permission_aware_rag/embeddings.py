@@ -89,7 +89,7 @@ class EmbeddingError(Exception):
 def _error_code(response: httpx.Response) -> str | None:
     try:
         code = response.json()["error"]["code"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
     if code is None:
         return None
@@ -121,7 +121,7 @@ def _parse_vectors(
     except ValidationError as error:
         msg = f"status {status}, svaret hade fel form ({error.error_count()} fel)"
         raise EmbeddingError(msg) from None
-    except ValueError:
+    except (ValueError, RecursionError):
         msg = f"status {status}, svaret var inte JSON"
         raise EmbeddingError(msg) from None
     if len(parsed.data) != len(texts):
@@ -156,6 +156,12 @@ def embed_texts(
             )
         except httpx.RequestError as error:
             last_failure = type(error).__name__
+        except (httpx.InvalidURL, ImportError, OSError, ValueError) as error:
+            msg = (
+                f"anropet avbröts med {type(error).__name__}, "
+                "kontrollera inställningarna för proxy och certifikat"
+            )
+            raise EmbeddingError(msg) from None
         else:
             last_failure = _retryable_failure(response)
             if last_failure is None:

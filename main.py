@@ -17,7 +17,7 @@ from permission_aware_rag.answer import (
     find_support,
 )
 from permission_aware_rag.chunking import chunk_all
-from permission_aware_rag.console import write_line
+from permission_aware_rag.console import on_one_line, write_line, write_text
 from permission_aware_rag.embeddings import (
     EMBEDDING_MODEL,
     EmbeddingError,
@@ -247,7 +247,7 @@ def _ask(data: Data, username: str, query: str) -> None:
             code=2,
         )
     for excerpt in answer.excerpts:
-        write_line(f"{excerpt.quote} [{excerpt.chunk_id}]")
+        write_text(f"{excerpt.quote} [{on_one_line(excerpt.chunk_id)}]")
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
@@ -390,7 +390,7 @@ def _eval(data: Data, *, answers: bool) -> None:
         section = build_answer_section(
             len(cases), len(groups_per_user), answer_trials, *ASK_LIMITS,
         )
-    write_line(with_section("", section))
+    write_text(with_section("", section))
     _save_report(
         "eval.md",
         lambda: with_section(_saved_evaluation_or_exit(), section, os.linesep),
@@ -403,15 +403,17 @@ def _report(data: Data) -> None:
         check_report_data(data)
     except (ValueError, TypeError) as error:
         _fail(f"Rapporten kunde inte skapas: {error}")
-    text = "\n".join(build_report(data))
     try:
+        text = "\n".join(build_report(data))
         text.encode()
+    except RecursionError:
+        _fail("Rapporten kunde inte skapas: ett värde är för djupt nästlat")
     except UnicodeEncodeError:
         _fail(
             "Rapporten kunde inte skapas: den har tecken som inte går att skriva "
             "som UTF-8",
         )
-    write_line(text)
+    write_text(text)
     _save_report("report.md", lambda: text)
 
 

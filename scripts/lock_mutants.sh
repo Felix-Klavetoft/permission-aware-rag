@@ -26,6 +26,7 @@ C=check_leaks.py
 mutants=(
     "key-in-retry-line|$E|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
     "key-in-give-up|$E|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
+    "key-in-aborted-call|$E|anropet avbröts med {type(error).__name__}|anropet avbröts med {type(error).__name__} {api_key}"
     "key-as-error-code|$E|    return HIDDEN_CODE|    return str(code)"
     "error-code-unchecked|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|isinstance(code, str)"
     "falsy-error-code-is-none|$E|    if code is None:
@@ -40,7 +41,7 @@ mutants=(
     "answer-in-log-turned-on-by-name|$I|addFilter(_is_httpcore_send_record)|setLevel(logging.WARNING)"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
-    "key-on-eval-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + openai_key)"
+    "key-on-eval-stdout|$M|    write_text(with_section(\"\", section))|    write_text(with_section(\"\", section) + openai_key)"
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
     "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
@@ -99,6 +100,8 @@ mutants=(
     "invalid-users-exits-zero|$M|        _fail(f\"Användarna kunde inte läsas: {error}\")|        write_line(f\"Användarna kunde inte läsas: {error}\", sys.stderr)
         sys.exit(0)"
     "unreadable-report-data-exits-zero|$M|        _fail(f\"Rapporten kunde inte skapas: {error}\")|        write_line(f\"Rapporten kunde inte skapas: {error}\", sys.stderr)
+        sys.exit(0)"
+    "too-deeply-nested-report-exits-zero|$M|        _fail(\"Rapporten kunde inte skapas: ett värde är för djupt nästlat\")|        write_line(\"Rapporten kunde inte skapas: ett värde är för djupt nästlat\", sys.stderr)
         sys.exit(0)"
     "unencodable-report-exits-zero|$M|        _fail(
             \"Rapporten kunde|        sys.exit(0)
@@ -215,7 +218,7 @@ mutants=(
         sys.exit(0)"
     "eval-unsendable-document-exits-zero|$M|        _fail(\"Ett dokument har tecken som inte går att skicka\")|        write_line(\"Ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
-    "eval-answers-key-on-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + (anthropic_key or \"\"))"
+    "eval-answers-key-on-stdout|$M|    write_text(with_section(\"\", section))|    write_text(with_section(\"\", section) + (anthropic_key or \"\"))"
     "eval-answers-keys-swapped|$M|    _saved_evaluation_or_exit()
     documents|    if anthropic_key is not None:
         openai_key, anthropic_key = anthropic_key, openai_key

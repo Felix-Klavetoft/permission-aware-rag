@@ -22,7 +22,7 @@
 
 **ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing, `None` or `""`. `find_duplicate_ids` counts the documents without an ID apart from those with the ID `saknas`, and lists `"saknas"` if more than one document has no ID. A single missing ID gets no entry of its own in the report.
 
-**Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it.
+**Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it. The report writes `saknas` for a date that is missing, `null` or an empty string.
 
 ## 2026-12-02: Report mode and search mode
 
@@ -150,6 +150,14 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Later:** since 2026-12-24 `embed_texts` retries on `httpx.RequestError`, which includes `httpx.DecodingError`. httpx raises that error, for example, when a response is marked as gzip but is not gzip. After three such responses the error is `gav upp efter 3 försök: DecodingError`. Before, it was a traceback. `httpx.post` raises the error before the client sees the status, so such a response is retried whatever its status.
 
+**Later:** since 2026-12-24 `embed_texts` stops at once when `httpx.post` raises an `InvalidURL`, `ImportError`, `OSError` or `ValueError`. The error is, for example, `anropet avbröts med InvalidURL, kontrollera inställningarna för proxy och certifikat`. There are two known causes:
+- httpx reads the settings for proxy and certificates in every call, before it sends anything. Some values it cannot use, such as `HTTPS_PROXY=http://127.0.0.1:bad`, `HTTPS_PROXY=socks5://127.0.0.1:1` when the package for SOCKS is not installed, or an `SSL_CERT_FILE` that does not exist. A new attempt cannot help.
+- httpx prepares the next request for every redirect, although `embed_texts` never follows one. That fails for some redirects, such as one with `Location: https://xn--/` or with a cookie outside ASCII.
+
+Only the name of the error is printed, because a proxy address can hold a password. Before, the errors gave a traceback in `embed`, `semantic`, `ask`, `eval` and `check_leaks.py`, with one exception. `semantic` and `ask` caught a `UnicodeEncodeError`, such as for that cookie, and wrote `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka`. `ask`, `eval --answers` and `check_leaks.py --answers --live` call OpenAI before Claude, so the three settings above stop them there.
+
+**Later:** since 2026-12-24 a response that Python's JSON reader cannot handle, such as 200,000 nested lists, counts as a response that is not JSON. Before, it gave a traceback.
+
 ## 2026-12-04: Questions are not cached
 
 **Decision:** The search question is embedded with `embed_query`, which calls `embed_texts` directly and does not go through `embed_with_cache`. Questions are never saved in `.cache/`.
@@ -215,6 +223,8 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 **Move:** since 2026-12-19 `embeddings.py` is not a root module but is in `src/permission_aware_rag/`, see "The layers are in the package and checked by import-linter" below.
 
 **Later:** since 2026-12-24 the package has no `main()`. The installed command `permission-aware-rag` called it and only printed a greeting, so both are removed. The package still uses `write_line` in `embeddings.py` and `llm.py`.
+
+**Later:** since 2026-12-24 `write_line` writes a line break in its text as an escape, see "Wrong input stops before any request" below. `write_text`, also in `console.py`, writes text of several lines as it is. The report, the section from `eval` and the quotes from `ask` use it.
 
 ## 2026-12-19: `error.code` is printed only when it looks like a code
 
@@ -463,7 +473,7 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
 
-**Later:** since 2026-12-24 those crashes are fixed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
+**Later:** since 2026-12-24 those crashes are fixed and the list of known faults is removed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
 
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
 
@@ -580,15 +590,18 @@ Most visible cases without an approved answer never reached Claude. The threshol
 | A `case_id` cannot be encoded | `check_leaks.py` | `FEL ett case_id i data/eval.json har tecken som inte går att skicka` |
 | `ANTHROPIC_API_KEY` has forbidden characters | `ask`, `eval --answers` | `Anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
 | | `check_leaks.py --answers --live` | `FEL anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
-| `.env` is a file that cannot be opened or is not UTF-8, or it sets a variable to a value with a NUL character | `embed`, `semantic`, `ask`, `eval` | `Filen '.env' kunde inte läsas.` |
+| `.env` is a file that cannot be opened or is not UTF-8, or it has a NUL character in the name or the value of a variable that it sets | `embed`, `semantic`, `ask`, `eval` | `Filen '.env' kunde inte läsas.` |
 | | `check_leaks.py` | `FEL filen '.env' kunde inte läsas` |
 | `data/documents.json` is missing, cannot be read or is not JSON, or its documents or users are invalid | `check_leaks.py` | `FEL data/documents.json kunde inte läsas: <error>` |
 | Data that the report cannot count | the report | `Rapporten kunde inte skapas: <error>` |
+| A `company`, `last_modified` or `username` with too many nested lists or objects for Python to write as text, such as 50,000 | the report | `Rapporten kunde inte skapas: ett värde är för djupt nästlat` |
 | The finished report cannot be encoded | the report | `Rapporten kunde inte skapas: den har tecken som inte går att skriva som UTF-8` |
 
 `check_leaks.py` also takes only whole option names, as `eval` does.
 
-**Values in an error:** an error about the documents, the users or the questions can quote an ID, a username, a `case_id` or a position. The value is always on one line. If it has a character that Python does not count as printable, such as a line break, the error writes it with Python's escapes, such as `\n`. If the text is then longer than 60 characters, `...` replaces the rest. This also holds for `Dokumenten kunde inte chunkas: <error>` and `Användarna kunde inte läsas: <error>` in `main.py`.
+**Values in an error:** when the program cannot use the documents, the users or the questions that it reads, the error can quote an ID, a username, a `case_id` or a position. If the value has a character that Python does not count as printable, such as a line break, the error writes it with Python's escapes, such as `\n`. If the text is then longer than 60 characters, `...` replaces the rest. This also holds for `Dokumenten kunde inte chunkas: <error>` and `Användarna kunde inte läsas: <error>` in `main.py`.
+
+**Line breaks in the output:** an ID, a `case_id`, a username, the value of `--user` or a file name never splits a line that `main.py` or `check_leaks.py` prints. `write_line` writes every character that Python's `splitlines` splits at as an escape, such as `\n` or `\u2028`. The report does the same on every line, also in `reports/report.md`. All other characters are written as they are, and nothing is cut. A quote from `ask` keeps its line breaks. An argument that the command does not take, such as `embed --user`, is still printed as given in the usage error from `argparse`.
 
 **Why:** a test of `main` on 2026-12-24 found input that gave a traceback, and input that was paid for before the error came. With `ANTHROPIC_API_KEY='stub anthropic'`, `ask` had one question embedded, and `eval --answers` and `check_leaks.py --answers --live` had 30 each. `check_leaks.py --a --l` started the paid check.
 
@@ -611,21 +624,25 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - `eval --answers` stopped at a document ID that cannot be encoded only after the request to OpenAI, and also after calls to Claude when an earlier case had support without that ID. When no case had support with that ID, it finished with exit 0.
 - `check_leaks.py` could pass with exit 0 although an ID or a `case_id` could not be encoded, because it did not print it. It could also pass with a character from `\udc80` to `\udcff` in a username, and it printed that character as a single byte.
 - `check_leaks.py` now reads the users with `load_users`, as `main.py` does. A `username` that is `null`, empty or a number stops it, and so does a `groups` that is not a list of strings.
-- The report stops when `documents`, `users`, `groups` or `classifications` is not a list. Before, this input also gave a report, when the groups and the classifications of the documents were strings:
-  - An empty string or object for any of the four.
-  - A string or an object with content for `groups` or `classifications`. The report listed a name from a document as unknown only when the string did not contain it, or when the object did not have it as a key.
-  - Any value for `groups` or `classifications`, when no document had a name to look up.
+- The report stops when `documents`, `users`, `groups` or `classifications` is not a list. Before, this input also gave a report:
+  - An empty string or object for `documents` or `users`.
+  - An object for `groups` or `classifications`. The report listed a group or a classification of a document as unknown when the object did not have it as a key.
+  - A string for `groups` or `classifications`, when the values to look up in it were strings. The report listed a value as unknown when the string did not contain it.
+  - Any value for `groups` or `classifications`, when no document had a value to look up.
 - The report stops when `groups` for a user is `null`, a number, `true` or `false`. Before, it gave a report when there was no document.
+- The report stops when `groups` for a user or `allowed_groups` for a document has a list or an object in it. Before, it gave a report with such a `groups` when there was no document, and with such an `allowed_groups` when there was no user.
+- The report can now be saved when an ID that cannot be encoded is only in the line `Dokumenten kunde inte chunkas: <error>`, because the error escapes it. One such input is the ID `a\ud800b` with `size_kb` that is `null`. Before, it gave a traceback.
 - `ask` and `eval --answers` report a wrong key for Claude before they read the documents, the questions, the cache or `reports/eval.md`. `check_leaks.py --answers --live` reports it before the ordinary check, whose lines it then no longer prints.
 - When the user may see no chunk, the form of `OPENAI_API_KEY` is not checked, because the key is not used. The key must still be there.
 - An error quoted the whole value as it was. With 1,000 line breaks in a username and `groups` that is `null`, `main.py search` wrote 1,001 lines.
+- An ID, a `case_id`, a username, the value of `--user` or a file name with a line break was printed as it was, on several lines.
 - `check_leaks.py` with `--h`, `--he` or `--hel` now exits with 2. Before, it showed the help. `-h` and `--help` are as before.
 
 **Alternatives:**
 - Check the characters in `load_documents` and `load_users`. Rejected, because one hidden document would then stop every user's search.
 - Count the tokens with OpenAI's tokenizer. Rejected, because it is one more dependency, and it only helps for questions with more than 8,192 bytes and at most 8,192 tokens.
 
-**Check:** `scripts/lock_mutants.sh` has a mutant for each kind of error in the table. It also has mutants for a key or a document ID that is checked only after a paid request, for the request when there is nothing to search, for the shortened options and for each place where an error quotes a value. The tests with `before_any_request` in the name in `tests/test_cli.py` and `tests/test_check_leaks.py` lock the text, the exit code and that nothing is sent. `test_an_error_quotes_a_value_on_one_short_line` in `tests/test_models.py` locks how a value is quoted. `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` has no known faults left.
+**Check:** `scripts/lock_mutants.sh` has a mutant for each kind of error in the table. It also has mutants for a key or a document ID that is checked only after a paid request, for the request when there is nothing to search, for the shortened options and for each place where an error quotes a value. The tests with `before_any_request` in the name in `tests/test_cli.py` and `tests/test_check_leaks.py` lock the text, the exit code and that nothing is sent. `test_an_error_quotes_a_value_on_one_short_line` in `tests/test_models.py` locks how a value is quoted. In `tests/test_malformed_input.py`, `test_malformed_input_gives_no_traceback` tries every command with each malformed input, and `test_a_line_break_in_a_name_is_printed_as_its_escape` compares the output of every command with and without line breaks in the names.
 
 ## 2026-12-24: The log does not repeat what the server answers
 

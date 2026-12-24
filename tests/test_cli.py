@@ -18,6 +18,8 @@ from tests.conftest import (
     DATA_FILE,
     DOTENV_KEY,
     FAKE_DIMENSIONS,
+    LINE_BREAKS,
+    LINE_BREAKS_ESCAPED,
     LONG_NUMBER,
     NESTED_LISTS,
     ROOT,
@@ -376,6 +378,17 @@ def test_report_counts_an_empty_field_with_the_missing_ones(
     assert f"## {heading}\n- saknas: 3" in result.out.split("\n\n")
 
 
+@pytest.mark.parametrize("missing", ["", None])
+def test_report_lists_an_empty_date_as_missing(
+    run_script: ScriptRunner, tmp_path: Path, missing: str | None,
+) -> None:
+    file = write_data(tmp_path, with_document(last_modified=missing))
+
+    sections = run_script("main.py", file).out.split("\n\n")
+
+    assert "## Datum saknas eller är ogiltigt\n- DOC-001: saknas" in sections
+
+
 @pytest.mark.parametrize("second", [{"id": ""}, {"id": None}])
 def test_report_flags_documents_without_an_id_as_duplicates(
     run_script: ScriptRunner, tmp_path: Path, second: dict[str, object],
@@ -533,6 +546,40 @@ def test_data_the_report_cannot_read_exits_with_one(
     assert not (tmp_path / "reports").exists()
 
 
+def nested_lists(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+def lists_nested_almost_as_deep_as_json_can_read() -> str:
+    depth = 1000
+    try:
+        while True:
+            json.loads(nested_lists(depth))
+            depth += depth // 8
+    except RecursionError:
+        return nested_lists(depth * 3 // 4)
+
+
+@pytest.mark.parametrize("field", ["company", "last_modified", "username"])
+def test_a_value_nested_too_deep_for_the_report_exits_with_one(
+    run_script: ScriptRunner, tmp_path: Path, field: str,
+) -> None:
+    data = with_document(last_modified="last_modified") | {"company": "company"}
+    data["users"] = [{"username": "username", "groups": ["it"]}]
+    file = tmp_path / "documents.json"
+    nested = lists_nested_almost_as_deep_as_json_can_read()
+    text = json.dumps(data).replace(f'"{field}": "{field}"', f'"{field}": {nested}')
+    file.write_text(text, encoding="utf-8")
+
+    result = run_script("main.py", str(file))
+
+    assert nested in text
+    assert (result.code, result.out, result.err) == (
+        1, "", "Rapporten kunde inte skapas: ett värde är för djupt nästlat\n",
+    )
+    assert not (tmp_path / "reports").exists()
+
+
 @pytest.mark.parametrize("broken", UNENCODABLE)
 @pytest.mark.parametrize("key", ["documents", "users"])
 def test_a_report_that_cannot_be_encoded_exits_with_one(
@@ -594,6 +641,23 @@ def test_a_path_the_system_cannot_open_exits_with_one_and_a_short_error(
     assert (result.code, result.out) == (1, "")
     assert result.err.startswith(f"Filen '{name}' ")
     assert result.err.count("\n") == 1
+
+
+def test_a_line_break_in_an_argument_does_not_split_the_error(
+    run_script: ScriptRunner, tmp_path: Path,
+) -> None:
+    name, shown = (f"a{breaks}b" for breaks in (LINE_BREAKS, LINE_BREAKS_ESCAPED))
+    file = write_data(tmp_path, clean_data())
+
+    missing = run_script("main.py", name)
+    unknown = [
+        run_script("main.py", file, command, "--user", name, "--query", "x")
+        for command in ("search", "semantic", "ask")
+    ]
+
+    assert missing.err.startswith(f"Filen '{shown}' ")
+    assert missing.err.count("\n") == 1
+    assert [run.err for run in unknown] == [f"Okänd användare: {shown}\n"] * 3
 
 
 def test_a_file_the_system_refuses_to_read_exits_with_one(
