@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import IO, Any
+from uuid import UUID
 
 import dotenv
 import httpx
@@ -270,6 +271,39 @@ def overlap_the_next_saves(
         return written
 
     _change_writes(monkeypatch, folder, write_then_let_the_other_run)
+
+
+def watch_the_writes(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, look: Callable[[], None],
+) -> None:
+    def write_and_look(write: Callable[[str], int], text: str) -> int:
+        written = write(text)
+        look()
+        return written
+
+    _change_writes(monkeypatch, folder, write_and_look)
+
+
+OCCUPANTS: dict[str, Callable[[Path], object]] = {
+    "file": lambda path: path.write_text("a note", encoding="utf-8"),
+    "empty-folder": lambda path: path.mkdir(),
+    "link-to-another-file": lambda path: path.symlink_to("../someone-elses"),
+    "link-to-a-missing-file": lambda path: path.symlink_to("missing"),
+}
+
+
+def look_at(folder: Path) -> dict[str, tuple[int, ...]]:
+    seen = {path.name: path.lstat() for path in folder.iterdir()}
+    return {
+        name: (found.st_mode, found.st_ino, found.st_size, found.st_mtime_ns)
+        for name, found in seen.items()
+    }
+
+
+def draw_the_same_digits_each_time(monkeypatch: pytest.MonkeyPatch) -> str:
+    drawn = UUID("abc1234b-cd34-41fd-b10a-46b38e3045f1")
+    monkeypatch.setattr("permission_aware_rag.files.uuid4", lambda: drawn)
+    return drawn.hex
 
 
 @pytest.fixture

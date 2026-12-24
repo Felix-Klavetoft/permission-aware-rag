@@ -18,13 +18,16 @@ from tests.conftest import (
     ANTHROPIC_KEY,
     API_KEY,
     FAKE_DIMENSIONS,
+    OCCUPANTS,
     ROOT,
     answered,
+    draw_the_same_digits_each_time,
     excerpts_text,
     fill_the_disk,
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
+    look_at,
     no_write_permission_in_new_folders,
     overlap_the_next_saves,
     quote_the_first_chunk,
@@ -37,6 +40,9 @@ lazy from tests.conftest import FakeAnthropic, FakeOpenAI, Run, ScriptRunner
 
 pytestmark = pytest.mark.usefixtures("anthropic")
 
+DRAWS_A_TAKEN_NAME = pytest.mark.xfail(
+    reason="the check can draw a name that is taken", strict=True,
+)
 Records = list[dict[str, Any]]
 
 USERS: Records = [
@@ -548,6 +554,81 @@ def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
 
     assert (result.code, result.err) == (0, "")
     assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+
+
+@DRAWS_A_TAKEN_NAME
+@in_both_modes
+@pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
+def test_the_check_of_eval_leaves_a_file_that_was_there(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    occupy: Callable[[Path], object],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    digits = draw_the_same_digits_each_time(monkeypatch)
+    occupy(eval_app.saved.with_name(digits[: len(eval_app.saved.name)]))
+    before = look_at(eval_app.saved.parent)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert section_in(result.out) in eval_app.saved.read_text(encoding="utf-8")
+    after = look_at(eval_app.saved.parent)
+    assert after | {"eval.md": before["eval.md"]} == before
+
+
+@DRAWS_A_TAKEN_NAME
+@in_both_modes
+def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    digits = draw_the_same_digits_each_time(monkeypatch)
+    notes = [
+        eval_app.saved.with_name(digits[:length])
+        for length in range(len(eval_app.saved.name), len(digits) + 1)
+    ]
+    for note in notes:
+        note.write_text("a note", encoding="utf-8")
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert {note.read_text(encoding="utf-8") for note in notes} == {"a note"}
+
+
+@DRAWS_A_TAKEN_NAME
+@in_both_modes
+def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    digits = draw_the_same_digits_each_time(monkeypatch)
+    note = eval_app.saved.with_name(digits[: len(eval_app.saved.name)])
+    note.write_text("a note", encoding="utf-8")
+
+    def no_hard_links(_self: Path, _target: Path) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(Path, "hardlink_to", no_hard_links)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert note.read_text(encoding="utf-8") == "a note"
+    assert set(eval_app.saved.parent.iterdir()) == {eval_app.saved, note}
 
 
 @in_both_modes

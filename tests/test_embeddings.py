@@ -26,6 +26,7 @@ from tests.conftest import (
     API_KEY,
     FAKE_DIMENSIONS,
     NESTED_LISTS,
+    OCCUPANTS,
     FakeOpenAI,
     embedding_response,
     fake_vector,
@@ -33,12 +34,18 @@ from tests.conftest import (
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
+    look_at,
     overlap_the_next_saves,
     refuse_to_replace,
     remove_write_permission,
     umask,
+    watch_the_writes,
 )
 
+DRAWS_A_TAKEN_NAME = pytest.mark.xfail(
+    reason="a new file can get a name that is taken", strict=True,
+)
+SAVES_THAT_DRAW_EVERY_DIGIT = 256
 VECTOR = [1.0] * 1536
 FAKE_ONES = [1.0] * FAKE_DIMENSIONS
 
@@ -493,6 +500,78 @@ def test_two_saves_at_the_same_time_both_succeed(
 
     assert seen == [{"other": VECTOR}, {"own": VECTOR}]
     assert list(tmp_path.iterdir()) == [path]
+
+
+@DRAWS_A_TAKEN_NAME
+@pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
+def test_embed_leaves_every_file_that_was_there(
+    openai: FakeOpenAI, tmp_path: Path, occupy: Callable[[Path], object],
+) -> None:
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    someone_elses = tmp_path / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
+    for digit in "0123456789abcdef":
+        occupy(folder / digit)
+    before = look_at(folder)
+
+    embed_with_cache(["a", "b"], API_KEY, cache_path=folder / "v", batch_size=1)
+
+    assert len(openai.requests) == 2
+    assert set(load_cache(folder / "v")) == {cache_key("a"), cache_key("b")}
+    after = look_at(folder)
+    del after["v"]
+    assert after == before
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@DRAWS_A_TAKEN_NAME
+def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> None:
+    paths = [
+        tmp_path / str(number) / name
+        for number in range(SAVES_THAT_DRAW_EVERY_DIGIT)
+        for name in ("a", "A")
+    ]
+
+    for path in paths:
+        save_cache(path, {"a": VECTOR})
+
+    assert [path for path in paths if load_cache(path) != {"a": VECTOR}] == []
+
+
+@DRAWS_A_TAKEN_NAME
+def test_an_unfinished_cache_never_has_the_name_of_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "a"
+    seen: list[bool] = []
+    watch_the_writes(monkeypatch, tmp_path, lambda: seen.append(path.exists()))
+
+    for _save in range(SAVES_THAT_DRAW_EVERY_DIGIT):
+        save_cache(path, {"a": VECTOR})
+        path.unlink(missing_ok=True)
+
+    assert seen == [False] * SAVES_THAT_DRAW_EVERY_DIGIT
+
+
+@DRAWS_A_TAKEN_NAME
+def test_a_name_that_another_run_takes_after_the_save_stays_with_that_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replace = Path.replace
+    taken: list[Path] = []
+
+    def replace_and_let_another_run_take_the_name(self: Path, target: Path) -> Path:
+        replaced = replace(self, target)
+        self.write_text("another run", encoding="utf-8")
+        taken.append(self)
+        return replaced
+
+    monkeypatch.setattr(Path, "replace", replace_and_let_another_run_take_the_name)
+
+    save_cache(tmp_path / "cache.json", {"a": VECTOR})
+
+    assert [path.read_text(encoding="utf-8") for path in taken] == ["another run"]
 
 
 def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(
