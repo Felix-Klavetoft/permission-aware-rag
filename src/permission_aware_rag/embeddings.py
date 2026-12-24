@@ -16,6 +16,7 @@ from pydantic import (
     BaseModel,
     FailFast,
     StrictFloat,
+    StrictInt,
     TypeAdapter,
     ValidationError,
 )
@@ -64,7 +65,7 @@ RankableVector = Annotated[
 
 
 class EmbeddingItem(BaseModel):
-    index: int
+    index: StrictInt
     embedding: RankableVector
 
 
@@ -124,6 +125,9 @@ def _parse_vectors(
         msg = f"fick {len(parsed.data)} vektorer för {len(texts)} texter"
         raise EmbeddingError(msg)
     items = sorted(parsed.data, key=lambda item: item.index)
+    if [item.index for item in items] != list(range(len(texts))):
+        msg = f"status {status}, svaret hade dubbla eller saknade index"
+        raise EmbeddingError(msg)
     vectors = [item.embedding for item in items]
     return vectors, parsed.usage.total_tokens
 
@@ -147,7 +151,7 @@ def embed_texts(
             response = httpx.post(
                 OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout,
             )
-        except httpx.TransportError as error:
+        except httpx.RequestError as error:
             last_failure = type(error).__name__
         else:
             last_failure = _retryable_failure(response)

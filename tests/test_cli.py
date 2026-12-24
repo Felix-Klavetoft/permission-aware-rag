@@ -98,7 +98,7 @@ Antal dokument: 1
 - Inga
 
 ## Datum saknas eller är ogiltigt
-- Inga: saknas
+- Inga
 
 ## Chunkning
 Antal chunkar: 1
@@ -350,6 +350,49 @@ def test_report_flags_each_kind_of_issue(
         "## Chunkning\n"
         "- Dokumenten kunde inte chunkas: documents[3]: fältet 'id' saknas" in sections
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "heading"),
+    [("classification", "Per klassning"), ("department", "Per avdelning")],
+)
+def test_report_counts_an_empty_field_with_the_missing_ones(
+    run_script: ScriptRunner, tmp_path: Path, field: str, heading: str,
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    absent = {key: value for key, value in doc.items() if key != field}
+    data["documents"] = [doc | {field: ""}, doc | {field: None}, absent]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert f"## {heading}\n- saknas: 3" in result.out.split("\n\n")
+
+
+@pytest.mark.parametrize("second", [{"id": ""}, {"id": None}])
+def test_report_flags_documents_without_an_id_as_duplicates(
+    run_script: ScriptRunner, tmp_path: Path, second: dict[str, object],
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    data["documents"] = [doc | {"id": ""}, doc | second]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert "## Dubblerat ID\n- saknas" in result.out.split("\n\n")
+
+
+@pytest.mark.parametrize("missing", ["", None])
+def test_report_keeps_the_id_saknas_apart_from_a_missing_id(
+    run_script: ScriptRunner, tmp_path: Path, missing: str | None,
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    data["documents"] = [doc | {"id": "saknas"}, doc | {"id": missing}]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert "## Dubblerat ID\n- Inga" in result.out.split("\n\n")
 
 
 def test_report_counts_chunks(
@@ -616,18 +659,22 @@ def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner, top_k: str) 
 
 
 @pytest.mark.usefixtures("filled_cache")
-@pytest.mark.parametrize(("top_k", "hits"), [([], 5), (["--top-k", "1"], 1)])
+@pytest.mark.parametrize(
+    ("top_k", "hits", "last_line"),
+    [([], 5, "5 träffar"), (["--top-k", "1"], 1, "1 träff")],
+)
 def test_semantic_shows_top_k_hits_and_five_by_default(
     run_script: ScriptRunner,
     top_k: list[str],
     hits: int,
+    last_line: str,
 ) -> None:
     result = run_script(*SEMANTIC, *top_k)
 
     lines = result.out.splitlines()
     assert (result.code, result.err) == (0, "")
     assert len(lines) == hits + 1
-    assert lines[-1] == f"{hits} träffar"
+    assert lines[-1] == last_line
 
 
 @pytest.mark.parametrize(

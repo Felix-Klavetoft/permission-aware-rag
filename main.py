@@ -178,7 +178,7 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     for score, chunk in results:
         excerpt = " ".join(chunk.text.split())[:80]
         write_line(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")
-    write_line(f"{len(results)} träffar")
+    write_line(f"{len(results)} {'träff' if len(results) == 1 else 'träffar'}")
 
 
 def _answer_or_exit(query: str, support: list[Chunk], api_key: str) -> Answer:
@@ -365,7 +365,11 @@ def _report(data: Data) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Rapport och sökning i dokument.")
+    parser = argparse.ArgumentParser(
+        description="Rapport och sökning i dokument. Utan kommando skrivs rapporten. "
+        "Den är för den som kör demot och nämner också dokument som ingen användare "
+        "får se.",
+    )
     parser.add_argument("file", help="sökväg till json-fil")
     subparsers = parser.add_subparsers(dest="command")
     search_parser = subparsers.add_parser(
@@ -389,7 +393,7 @@ def _parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--query", required=True, help="fråga")
     eval_parser = subparsers.add_parser(
         "eval",
-        help="mät hämtningen med frågorna i data/eval.json",
+        help="mät hämtningen med frågorna i data/eval.json, för den som kör demot",
         allow_abbrev=False,
     )
     eval_parser.add_argument(

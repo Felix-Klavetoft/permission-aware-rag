@@ -20,15 +20,17 @@
 
 **Access groups:** If `allowed_groups` is missing, `[]` is used, the same value as for an empty access list.
 
-**ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing. A missing `id` is therefore counted under `"saknas"`, and `find_duplicate_ids` flags it if more than one document has no ID. A single missing ID gets no entry of its own in the report.
+**ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing, `None` or `""`. `find_duplicate_ids` counts the documents without an ID apart from those with the ID `saknas`, and lists `"saknas"` if more than one document has no ID. A single missing ID gets no entry of its own in the report.
 
 **Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it.
 
 ## 2026-12-02: Report mode and search mode
 
-**Decision:** Without a username, the report is built, printed and saved in `reports/report.md`. With a username, only the search runs, and the report is neither printed nor saved. If there is no search term, all documents the user may see are shown.
+**Decision:** Without a username, the report is built, printed and saved in `reports/report.md`. With a username, only the search runs, and the report is neither printed nor saved.
 
-**Why:** The search results must be clear and follow the user's access rights. Showing all visible documents when there is no search term lets the user browse without bypassing the access filter.
+**Why:** The search results must be clear and follow the user's access rights.
+
+**Later:** `search` requires `--query`. At first, a search without a search term showed all documents the user may see.
 
 ## 2026-12-02: Restricted documents and department groups
 
@@ -143,6 +145,10 @@ An answer key with the whole list for every user was rejected, because each list
 **Later:** since 2026-12-23 `embed_texts` checks the key before anything is sent, with the same rule as `create_message`. The key may contain only visible ASCII characters. Otherwise the error is `nyckeln är tom eller har otillåtna tecken`, with no request and no retry. Before, the key went on to httpcore. When it ended with a line break or a space, httpcore wrote the whole key in its DEBUG log, and the error was `gav upp efter 3 försök: LocalProtocolError`.
 
 Two behavior changes come with this. A key that starts with a space, or has one inside it, was sent before and is now rejected. A key with characters outside ASCII used to give a traceback in `embed`, `semantic`, `eval` and `check_leaks.py`, and `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` in `ask`. Now it gives the short error in all five. The rule is in both clients, and `tests/test_key_handling.py` runs the same forbidden keys against both.
+
+**Later:** since 2026-12-24 `_parse_vectors` also checks the indexes, after the shape and the number of results. The shape check requires each `index` to be an integer in the JSON. `true`, `"1"` and `1.0` give `status 200, svaret hade fel form (<n> fel)`. A response with the wrong number of results still gives `fick <n> vektorer för <m> texter`. If the number is right, each `index` from 0 to the number of texts minus one must occur exactly once. Otherwise the error is `status 200, svaret hade dubbla eller saknade index`, with no retry, and nothing from that response is saved. Before, Pydantic turned `true`, `"1"` and `1.0` into the number 1, and the results were only sorted by `index`. With index 0 twice and index 1 missing, `embed` could save vectors under the wrong texts with exit 0.
+
+**Later:** since 2026-12-24 `embed_texts` retries on `httpx.RequestError`, which includes `httpx.DecodingError`. httpx raises that error, for example, when a response is marked as gzip but is not gzip. After three such responses the error is `gav upp efter 3 försök: DecodingError`. Before, it was a traceback. `httpx.post` raises the error before the client sees the status, so such a response is retried whatever its status.
 
 ## 2026-12-04: Questions are not cached
 

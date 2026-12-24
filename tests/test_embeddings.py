@@ -38,6 +38,28 @@ VECTOR = [1.0] * 1536
 FAKE_ONES = [1.0] * FAKE_DIMENSIONS
 
 
+class FakeNetwork:
+    def __init__(self) -> None:
+        self.answers: list[httpx.Response] = []
+        self.requests: list[httpx.Request] = []
+        self.sleeps: list[float] = []
+
+
+@pytest.fixture
+def network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    fake = FakeNetwork()
+
+    def answer(
+        _transport: httpx.HTTPTransport, request: httpx.Request,
+    ) -> httpx.Response:
+        fake.requests.append(request)
+        return fake.answers.pop(0)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+    monkeypatch.setattr("time.sleep", fake.sleeps.append)
+    return fake
+
+
 def error_response(status: int, code: object) -> httpx.Response:
     body = {"error": {"code": code, "message": f"Incorrect API key {API_KEY}"}}
     return httpx.Response(status, json=body)
@@ -48,6 +70,12 @@ def answer_with(*vectors: Sequence[object]) -> dict[str, object]:
         {"index": index, "embedding": vector} for index, vector in enumerate(vectors)
     ]
     return {"data": data, "usage": {"prompt_tokens": 3, "total_tokens": 3}}
+
+
+def answer_with_indexes(*indexes: object) -> httpx.Response:
+    data = [{"index": index, "embedding": FAKE_ONES} for index in indexes]
+    usage = {"prompt_tokens": 3, "total_tokens": 3}
+    return httpx.Response(200, json={"data": data, "usage": usage})
 
 
 def test_sends_model_texts_and_key(openai: FakeOpenAI) -> None:
@@ -76,6 +104,17 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
     ("response", "message"),
     [
         (embedding_response(["a"]), "fick 1 vektorer för 2 texter"),
+        *[
+            (
+                answer_with_indexes(*indexes),
+                "status 200, svaret hade dubbla eller saknade index",
+            )
+            for indexes in [(0, 0), (1, 1), (1, 2), (0, 2), (-1, 0)]
+        ],
+        *[
+            (answer_with_indexes(*indexes), "status 200, svaret hade fel form (2 fel)")
+            for indexes in [(True, False), ("1", "0"), (1.0, 0.0)]
+        ],
         (httpx.Response(200, content=b"<html>"), "status 200, svaret var inte JSON"),
         (
             httpx.Response(200, json={"data": API_KEY}),
@@ -141,6 +180,7 @@ def test_a_permanent_failure_fails_at_once_without_the_key_or_the_body(
         error_response(500, None),
         httpx.Response(503, content=b""),
         httpx.ConnectError("refused"),
+        httpx.DecodingError("incorrect header check"),
     ],
 )
 def test_transient_failures_are_retried(
@@ -153,6 +193,31 @@ def test_transient_failures_are_retried(
 
     assert vectors == [fake_vector("a")]
     assert len(openai.requests) == 2
+
+
+def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
+    network: FakeNetwork, capsys: pytest.CaptureFixture[str],
+) -> None:
+    network.answers.extend(
+        httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(b"not gzip"),
+        )
+        for _ in range(3)
+    )
+
+    with pytest.raises(
+        EmbeddingError, match=r"^gav upp efter 3 försök: DecodingError$",
+    ):
+        embed_texts(["a"], API_KEY)
+
+    assert capsys.readouterr().err.splitlines() == [
+        f"försök {attempt}/3 misslyckades: DecodingError" for attempt in (1, 2, 3)
+    ]
+    assert [str(request.url) for request in network.requests] == [
+        OPENAI_EMBEDDINGS_URL,
+    ] * 3
 
 
 def test_gives_up_after_max_attempts_with_backoff(
@@ -501,6 +566,21 @@ def test_embed_with_cache_keeps_paid_batches_when_a_later_batch_fails(
 
     with pytest.raises(EmbeddingError):
         embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=2)
+
+    assert set(load_cache(path)) == {cache_key("a"), cache_key("b")}
+
+
+@pytest.mark.parametrize("indexes", [(1, 2), (True, False)])
+def test_embed_with_cache_saves_nothing_from_an_answer_with_wrong_indexes(
+    openai: FakeOpenAI, tmp_path: Path, indexes: tuple[int, int],
+) -> None:
+    path = tmp_path / "cache.json"
+    openai.responses.extend(
+        [embedding_response(["a", "b"]), answer_with_indexes(*indexes)],
+    )
+
+    with pytest.raises(EmbeddingError):
+        embed_with_cache(["a", "b", "c", "d"], API_KEY, cache_path=path, batch_size=2)
 
     assert set(load_cache(path)) == {cache_key("a"), cache_key("b")}
 
