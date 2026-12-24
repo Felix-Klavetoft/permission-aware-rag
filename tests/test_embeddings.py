@@ -3,7 +3,7 @@ import json
 import math
 import tempfile
 from pathlib import Path
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterator, Sequence
 
 import httpx
 import pytest
@@ -262,6 +262,16 @@ def test_a_redirect_that_httpx_cannot_prepare_fails_at_once(
     assert len(network.requests) == 1
 
 
+@pytest.fixture(scope="class")
+def settings_of_the_caller() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as caller:
+        caller.setenv("NO_PROXY", "*")
+        caller.setenv("https_proxy", "http://proxy.example:8080")
+        caller.setenv("SSL_CERT_FILE", "missing-for-the-caller.pem")
+        yield
+
+
+@pytest.mark.usefixtures("settings_of_the_caller")
 @pytest.mark.parametrize(
     ("setting", "error"),
     [
