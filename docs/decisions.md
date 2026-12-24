@@ -475,7 +475,7 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 
 **Later:** since 2026-12-24 those crashes are fixed and the list of known faults is removed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
 
-**Later:** since 2026-12-24 `load_users` and the report also stop when two users have the same `username`, for example with `users[7] (ny.anstalld): fältet 'username' är samma som i users[5]`. Before, `search`, `semantic` and `ask` used the first of the two, while the report, `eval` and `check_leaks.py` counted both.
+**Later:** since 2026-12-24 `load_users` and the report also stop when two users have the same `username`, for example with `users[7] (ny.anstalld): fältet 'username' är samma som i users[5]`. The report compares only usernames that are strings. Before, `search`, `semantic` and `ask` used the first of the two, while the report, `eval` and `check_leaks.py` counted both.
 
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
 
