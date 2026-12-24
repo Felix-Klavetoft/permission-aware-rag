@@ -323,6 +323,12 @@ def folder_as_the_unfinished_file(cache: Path) -> None:
     cache.with_name("embeddings.json.tmp").mkdir(parents=True)
 
 
+def link_to_a_missing_folder_as_the_unfinished_file(cache: Path) -> None:
+    cache.parent.mkdir()
+    missing = cache.with_name("missing") / "file"
+    cache.with_name("embeddings.json.tmp").symlink_to(missing)
+
+
 def unfinished_file_without_write_permission(cache: Path) -> None:
     cache.parent.mkdir()
     unfinished = cache.with_name("embeddings.json.tmp")
@@ -337,6 +343,12 @@ def unfinished_file_without_write_permission(cache: Path) -> None:
         folder_without_write_permission,
         folder_that_cannot_be_made,
         folder_as_the_unfinished_file,
+        pytest.param(
+            link_to_a_missing_folder_as_the_unfinished_file,
+            marks=pytest.mark.xfail(
+                reason="the link counts as a missing file", strict=True,
+            ),
+        ),
         unfinished_file_without_write_permission,
     ],
 )
@@ -366,6 +378,23 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     assert openai.requests == []
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_text(encoding="utf-8") == "{}"
+
+
+@pytest.mark.xfail(reason="the check opens the file for reading too", strict=True)
+def test_an_unfinished_file_without_read_permission_does_not_stop_embed(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache.json"
+    unfinished = tmp_path / "cache.json.tmp"
+    unfinished.write_text("{", encoding="utf-8")
+    unfinished.chmod(0o200)
+
+    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert vectors == [fake_vector("a")]
+    assert len(openai.requests) == 1
+    path.chmod(0o600)
+    assert load_cache(path) == {cache_key("a"): fake_vector("a")}
 
 
 def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(

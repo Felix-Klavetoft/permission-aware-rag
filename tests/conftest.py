@@ -6,7 +6,8 @@ import os
 import runpy
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -189,6 +190,18 @@ def remove_write_permission(path: Path) -> None:
     path.chmod(0o500 if path.is_dir() else 0o400)
     if os.access(path, os.W_OK):
         pytest.skip("this user writes there anyway, as root and Windows do")
+
+
+@contextmanager
+def no_write_permission_in_new_folders(probe: Path) -> Generator[None]:
+    before = os.umask(0o200)
+    try:
+        probe.mkdir()
+        if os.access(probe, os.W_OK):
+            pytest.skip("this user writes there anyway, as root and Windows do")
+        yield
+    finally:
+        os.umask(before)
 
 
 def overlap_the_next_save_under_reports(

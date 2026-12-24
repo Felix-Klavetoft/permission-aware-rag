@@ -23,6 +23,7 @@ from tests.conftest import (
     excerpts_text,
     fill_the_disk_under_reports,
     key_fragments_in,
+    no_write_permission_in_new_folders,
     overlap_the_next_save_under_reports,
     quote_the_first_chunk,
     refuse_to_replace,
@@ -505,6 +506,25 @@ def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
     monkeypatch.setattr(os, "mkdir", refuse)
 
     result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
+@pytest.mark.xfail(reason="the check makes no file in its folder", strict=True)
+def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    tmp_path: Path,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+
+    with no_write_permission_in_new_folders(tmp_path / "probe"):
+        result = eval_app.run(USERS, CASES, *options)
 
     assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
     assert (openai.requests, anthropic.requests) == ([], [])
