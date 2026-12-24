@@ -9,11 +9,18 @@ import check_leaks
 from check_leaks import verified_errors
 from permission_aware_rag import models, retrieval
 from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
-from tests.conftest import DATA_FILE, load_data
+from tests.conftest import (
+    DATA_FILE,
+    LONG_NUMBER,
+    NESTED_LISTS,
+    load_data,
+    load_eval_data,
+)
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase
-lazy from tests.conftest import FakeOpenAI, ScriptRunner
+lazy from tests.conftest import FakeAnthropic, FakeOpenAI, ScriptRunner
 
 HIDDEN_FROM_AUDITOR = ", ".join(f"NV-{n:02d}" for n in range(1, 31) if n not in {7, 10})
+UNREADABLE_DATA = "FEL data/documents.json kunde inte läsas: "
 UNREADABLE_QUESTIONS = "FEL frågorna i data/eval.json kunde inte läsas: "
 
 
@@ -154,6 +161,196 @@ def test_unreadable_questions_stop_the_check_before_any_request(
     assert captured.out.count("\n") == 1
     assert captured.err == ""
     assert openai.requests == []
+
+
+DATA = load_data()
+FIRST_DOCUMENT, *OTHER_DOCUMENTS = DATA["documents"]
+FIRST_USER, *OTHER_USERS = DATA["users"]
+
+
+def with_first_document(**changes: object) -> dict[str, Any]:
+    return DATA | {"documents": [FIRST_DOCUMENT | changes, *OTHER_DOCUMENTS]}
+
+
+def with_first_user(user: object) -> dict[str, Any]:
+    return DATA | {"users": [user, *OTHER_USERS]}
+
+
+@pytest.fixture
+def data_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "documents.json"
+    monkeypatch.setattr(check_leaks, "DATA_FILE", path)
+    return path
+
+
+@pytest.fixture
+def shown_before_any_request(
+    openai: FakeOpenAI, anthropic: FakeAnthropic, capsys: pytest.CaptureFixture[str],
+) -> Callable[[list[str]], str]:
+    def run(options: list[str]) -> str:
+        with pytest.raises(SystemExit) as exit_info:
+            check_leaks.main(options)
+        captured = capsys.readouterr()
+        assert (exit_info.value.code, captured.err) == (1, "")
+        assert (openai.requests, anthropic.requests) == ([], [])
+        return captured.out
+
+    return run
+
+
+in_both_modes = pytest.mark.parametrize(
+    "options", [[], ["--answers", "--live"]], ids=["search", "answers"],
+)
+
+
+@in_both_modes
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (None, "No such file or directory"),
+        (b"{inte json", "line 1 column 2"),
+        (b"\xff{}", "can't decode byte 0xff"),
+        (NESTED_LISTS.encode(), "while decoding a JSON array"),
+        (LONG_NUMBER.encode(), "4300 digits"),
+        (b"{}", "'documents' saknas\n"),
+        (b"[]", "toppnivån måste vara ett objekt\n"),
+        (
+            json.dumps(DATA | {"documents": [None]}).encode(),
+            "documents[0]: posten måste vara ett objekt\n",
+        ),
+        (
+            json.dumps(with_first_document(id="\ud800", allowed_groups=None)).encode(),
+            (
+                "documents[0] (\\ud800): "
+                "fältet 'allowed_groups' måste vara en lista med strängar\n"
+            ),
+        ),
+        (json.dumps(DATA | {"users": None}).encode(), "'users' saknas\n"),
+        (
+            json.dumps(with_first_user(None)).encode(),
+            "users[0]: posten måste vara ett objekt\n",
+        ),
+        (
+            json.dumps(with_first_user({"groups": ["hr"]})).encode(),
+            "users[0]: fältet 'username' saknas\n",
+        ),
+        (
+            json.dumps(with_first_user(FIRST_USER | {"groups": None})).encode(),
+            (
+                "users[0] (anna.berg): "
+                "fältet 'groups' måste vara en lista med strängar\n"
+            ),
+        ),
+        (
+            json.dumps(
+                with_first_user({"username": "rad\n" * 1000, "groups": None}),
+            ).encode(),
+            (
+                f"users[0] ({'rad\\n' * 12}...): "
+                "fältet 'groups' måste vara en lista med strängar\n"
+            ),
+        ),
+    ],
+    ids=[
+        "missing",
+        "not-json",
+        "not-utf-8",
+        "too-many-nested-lists",
+        "too-many-digits",
+        "an-empty-object",
+        "a-list",
+        "a-null-document",
+        "null-groups-and-an-id-that-is-not-utf-8",
+        "null-users",
+        "a-null-user",
+        "no-username",
+        "null-groups-of-a-user",
+        "null-groups-and-a-username-of-1000-lines",
+    ],
+)
+def test_unreadable_data_stops_the_check_before_any_request(
+    shown_before_any_request: Callable[[list[str]], str],
+    data_file: Path,
+    options: list[str],
+    content: bytes | None,
+    error: str,
+) -> None:
+    if content is not None:
+        data_file.write_bytes(content)
+
+    shown = shown_before_any_request(options)
+
+    assert shown.startswith(UNREADABLE_DATA)
+    assert error in shown
+    assert shown.count("\n") == 1
+
+
+def with_an_id_that_nobody_may_see(broken: str) -> dict[str, Any]:
+    hidden = FIRST_DOCUMENT | {"id": broken, "allowed_groups": [], "text": "NV-31"}
+    return DATA | {"documents": [*DATA["documents"], hidden]}
+
+
+def with_a_visible_text(broken: str) -> dict[str, Any]:
+    return with_first_document(text=broken)
+
+
+def with_a_username(broken: str) -> dict[str, Any]:
+    return DATA | {"users": [*DATA["users"], {"username": broken}]}
+
+
+@in_both_modes
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize("broken", ["\ud800", "DOC-\udc80-1"])
+@pytest.mark.parametrize(
+    "change",
+    [with_an_id_that_nobody_may_see, with_a_visible_text, with_a_username],
+)
+def test_data_that_cannot_be_encoded_stops_the_check_before_any_request(
+    shown_before_any_request: Callable[[list[str]], str],
+    data_file: Path,
+    options: list[str],
+    broken: str,
+    change: Callable[[str], dict[str, Any]],
+) -> None:
+    data_file.write_text(json.dumps(change(broken)), encoding="utf-8")
+
+    shown = shown_before_any_request(options)
+
+    what = "ett användarnamn" if change is with_a_username else "ett dokument"
+    assert shown == f"FEL {what} har tecken som inte går att skicka\n"
+
+
+@in_both_modes
+@pytest.mark.usefixtures("filled_cache")
+def test_a_case_id_that_cannot_be_encoded_stops_the_check_before_any_request(
+    shown_before_any_request: Callable[[list[str]], str],
+    eval_file: Path,
+    options: list[str],
+) -> None:
+    first, *others = load_eval_data()["cases"]
+    cases = [first | {"case_id": "\ud800"}, *others]
+    eval_file.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+
+    assert shown_before_any_request(options) == (
+        "FEL ett case_id i data/eval.json har tecken som inte går att skicka\n"
+    )
+
+
+@pytest.mark.usefixtures("filled_cache")
+def test_a_text_that_cannot_be_encoded_and_nobody_may_see_changes_nothing(
+    data_file: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    documents = [
+        document if document["allowed_groups"] else document | {"text": "NV-19 \ud800"}
+        for document in DATA["documents"]
+    ]
+    assert documents != DATA["documents"]
+    data_file.write_text(json.dumps(DATA | {"documents": documents}), encoding="utf-8")
+
+    check_leaks.main()
+
+    assert [line[:4] for line in capsys.readouterr().out.splitlines()] == ["OK  "] * 7
 
 
 @pytest.mark.parametrize(

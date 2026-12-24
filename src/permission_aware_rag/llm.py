@@ -141,12 +141,16 @@ def _parse_result(response: httpx.Response, body: bytes) -> LLMResult:
     )
 
 
-def create_message(
-    system: str, parts: Sequence[str], schema: Mapping[str, object], api_key: str,
-) -> LLMResult:
+def check_key(api_key: str) -> None:
     if not KEY_SHAPE.fullmatch(api_key):
         msg = "nyckeln är tom eller har otillåtna tecken"
         raise LLMError(msg)
+
+
+def create_message(
+    system: str, parts: Sequence[str], schema: Mapping[str, object], api_key: str,
+) -> LLMResult:
+    check_key(api_key)
     headers = {
         "Accept-Encoding": "gzip",
         "Authorization": f"Bearer {api_key}",

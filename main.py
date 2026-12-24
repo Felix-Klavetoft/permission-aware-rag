@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NoReturn, cast
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterable
 
 from dotenv import load_dotenv
 
@@ -35,9 +35,12 @@ from permission_aware_rag.evaluation import (
     with_section,
 )
 from permission_aware_rag.files import check_save, make_folder_if_missing
-from permission_aware_rag.llm import LLMError
+from permission_aware_rag.llm import LLMError, check_key
 from permission_aware_rag.models import (
     EvalCasesError,
+    QuestionError,
+    check_question,
+    check_report_data,
     load_documents,
     load_users,
     read_eval_cases,
@@ -106,10 +109,22 @@ def _user_or_exit(data: Data, username: str) -> User:
 
 
 def _api_key_or_exit(name: str) -> str:
-    load_dotenv()
+    try:
+        load_dotenv()
+    except (OSError, ValueError):
+        _fail("Filen '.env' kunde inte läsas.")
     api_key = os.environ.get(name)
     if not api_key:
         _fail(f"{name} saknas i miljön eller .env")
+    return api_key
+
+
+def _anthropic_key_or_exit() -> str:
+    api_key = _api_key_or_exit("ANTHROPIC_API_KEY")
+    try:
+        check_key(api_key)
+    except LLMError as error:
+        _fail(f"Anropet till Claude misslyckades: {error}")
     return api_key
 
 
@@ -124,18 +139,28 @@ def _chunks_or_exit(data: Data) -> list[Chunk]:
     return chunk_all(_documents_or_exit(data))
 
 
+def _check_sendable_or_exit(texts: Iterable[str]) -> None:
+    try:
+        for text in texts:
+            text.encode()
+    except UnicodeEncodeError:
+        _fail("Ett dokument har tecken som inte går att skicka")
+
+
 def _search(data: Data, username: str, query: str) -> None:
     user = _user_or_exit(data, username)
     chunks = _chunks_or_exit(data)
     results = search_for_user(chunks, user.groups, query)
+    _check_sendable_or_exit(chunk.chunk_id for chunk in results)
     for chunk in results:
         write_line(f"{chunk.chunk_id}")
-    write_line(f"{len(results)} träffar")
+    write_line(f"{len(results)} {'träff' if len(results) == 1 else 'träffar'}")
 
 
 def _embed(data: Data) -> None:
     api_key = _api_key_or_exit("OPENAI_API_KEY")
     chunks = _chunks_or_exit(data)
+    _check_sendable_or_exit(chunk.text for chunk in chunks)
     try:
         vectors, stats = embed_with_cache(
             [chunk.text for chunk in chunks], api_key, CACHE_PATH,
@@ -157,10 +182,17 @@ def _index_and_query_vector_or_exit(
     chunks: list[Chunk], groups: list[str], query: str, api_key: str,
 ) -> tuple[Index, Vector]:
     try:
+        check_question(query)
+        for chunk in visible_chunks(chunks, groups):
+            chunk.chunk_id.encode()
         index = index_for_user(chunks, groups, load_cache(CACHE_PATH))
-        query_vector = embed_query(query, api_key)
+        query_vector = embed_query(query, api_key) if index else []
     except MissingVectorsError as error:
         _fail(str(error))
+    except QuestionError as error:
+        _fail(f"Frågan {error}")
+    except UnicodeEncodeError:
+        _fail("Nyckeln, frågan eller ett dokument har tecken som inte går att skicka")
     except EmbeddingError as error:
         _fail(f"Embedding misslyckades: {error}")
     return index, query_vector
@@ -191,16 +223,11 @@ def _answer_or_exit(query: str, support: list[Chunk], api_key: str) -> Answer:
 def _ask(data: Data, username: str, query: str) -> None:
     groups = _user_or_exit(data, username).groups
     openai_key = _api_key_or_exit("OPENAI_API_KEY")
-    anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY")
+    anthropic_key = _anthropic_key_or_exit()
     chunks = _chunks_or_exit(data)
-    try:
-        for chunk in visible_chunks(chunks, groups):
-            chunk.chunk_id.encode()
-        index, query_vector = _index_and_query_vector_or_exit(
-            chunks, groups, query, openai_key,
-        )
-    except UnicodeEncodeError:
-        _fail("Nyckeln, frågan eller ett dokument har tecken som inte går att skicka")
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,
+    )
 
     support = find_support(chunks, index, groups, query_vector)
     if not support:
@@ -283,8 +310,6 @@ def _index_or_exit(chunks: list[Chunk], groups: list[str], cache: Cache) -> Inde
         return index_for_user(chunks, groups, cache)
     except MissingVectorsError as error:
         _fail(str(error))
-    except UnicodeEncodeError:
-        _fail("Ett dokument har tecken som inte går att skicka")
 
 
 def _cited_chunk_ids_or_exit(
@@ -301,12 +326,18 @@ def _cited_chunk_ids_or_exit(
 
 def _eval(data: Data, *, answers: bool) -> None:
     openai_key = _api_key_or_exit("OPENAI_API_KEY")
-    anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY") if answers else None
+    anthropic_key = _anthropic_key_or_exit() if answers else None
     _saved_evaluation_or_exit()
     documents = _documents_or_exit(data)
     groups_per_user = [user.groups for user in _users_or_exit(data)]
     cases = _eval_cases_or_exit(documents, groups_per_user)
     chunks = chunk_all(documents)
+    visible = [
+        chunk for groups in groups_per_user for chunk in visible_chunks(chunks, groups)
+    ]
+    _check_sendable_or_exit(chunk.text for chunk in visible)
+    if answers:
+        _check_sendable_or_exit(chunk.chunk_id for chunk in visible)
     try:
         cache = load_cache(CACHE_PATH)
         indexes = [_index_or_exit(chunks, groups, cache) for groups in groups_per_user]
@@ -359,7 +390,18 @@ def _eval(data: Data, *, answers: bool) -> None:
 
 
 def _report(data: Data) -> None:
+    try:
+        check_report_data(data)
+    except (ValueError, TypeError) as error:
+        _fail(f"Rapporten kunde inte skapas: {error}")
     text = "\n".join(build_report(data))
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        _fail(
+            "Rapporten kunde inte skapas: den har tecken som inte går att skriva "
+            "som UTF-8",
+        )
     write_line(text)
     _save_report("report.md", lambda: text)
 

@@ -201,7 +201,17 @@ def check(
 @pytest.mark.usefixtures("filled_cache")
 @pytest.mark.parametrize(
     "arguments",
-    [["--answers"], ["--live"], ["--unknown"], [*LIVE, "--unknown"], [*LIVE, "x"]],
+    [
+        ["--answers"],
+        ["--live"],
+        ["--unknown"],
+        [*LIVE, "--unknown"],
+        [*LIVE, "x"],
+        ["--a", "--l"],
+        ["--answer", "--liv"],
+        ["--answers", "--l"],
+        ["--a", "--live"],
+    ],
     ids=" ".join,
 )
 def test_a_wrong_option_exits_with_two_before_any_request(
@@ -349,11 +359,10 @@ def test_a_space_after_the_key_for_claude_is_not_stripped(
 
     result = check.run()
 
-    assert result.code == 1
-    assert answer_lines(result) == [
-        f"{CALL_FAILED}: nyckeln är tom eller har otillåtna tecken",
-    ]
-    assert check.anthropic.requests == []
+    assert (result.code, result.out) == (
+        1, f"{CALL_FAILED}: nyckeln är tom eller har otillåtna tecken\n",
+    )
+    assert (check.openai.requests, check.anthropic.requests) == ([], [])
     assert key_fragments_in(result.shown, ANTHROPIC_KEY) == []
 
 

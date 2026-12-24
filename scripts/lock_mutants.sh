@@ -19,6 +19,7 @@ I=src/permission_aware_rag/__init__.py
 E=src/permission_aware_rag/embeddings.py
 F=src/permission_aware_rag/files.py
 L=src/permission_aware_rag/llm.py
+D=src/permission_aware_rag/models.py
 M=main.py
 C=check_leaks.py
 
@@ -80,22 +81,30 @@ mutants=(
     if \"kunde inte chunkas\" in text:
         sys.exit(3)"
     "embed-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
-    try:
-        vectors|    try:
+    _check|    try:
         chunks = chunk_all(load_documents(data))
     except (ValueError, TypeError):
         sys.exit(0)
-    try:
-        vectors"
+    _check"
     "semantic-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
-    index|    try:
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, api_key,|    try:
         chunks = chunk_all(load_documents(data))
     except (ValueError, TypeError):
         sys.exit(0)
-    index"
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, api_key,"
     "unknown-user-exits-zero|$M|        _fail(f\"Okänd användare: {username}\")|        write_line(f\"Okänd användare: {username}\", sys.stderr)
         sys.exit(0)"
     "invalid-users-exits-zero|$M|        _fail(f\"Användarna kunde inte läsas: {error}\")|        write_line(f\"Användarna kunde inte läsas: {error}\", sys.stderr)
+        sys.exit(0)"
+    "unreadable-report-data-exits-zero|$M|        _fail(f\"Rapporten kunde inte skapas: {error}\")|        write_line(f\"Rapporten kunde inte skapas: {error}\", sys.stderr)
+        sys.exit(0)"
+    "unencodable-report-exits-zero|$M|        _fail(
+            \"Rapporten kunde|        sys.exit(0)
+        _fail(
+            \"Rapporten kunde"
+    "unreadable-dotenv-exits-zero|$M|        _fail(\"Filen '.env' kunde inte läsas.\")|        write_line(\"Filen '.env' kunde inte läsas.\", sys.stderr)
         sys.exit(0)"
     "missing-key-exits-zero|$M|        _fail(f\"{name} saknas i miljön eller .env\")|        write_line(f\"{name} saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)"
@@ -109,54 +118,72 @@ mutants=(
     return|        write_line(f\"Embedding misslyckades: {error}\", sys.stderr)
         sys.exit(0)
     return"
-    "semantic-missing-vectors-exits-zero|$M|embed_query(query, api_key)
+    "semantic-missing-vectors-exits-zero|$M|embed_query(query, api_key) if index else []
     except MissingVectorsError as error:
-        _fail(str(error))|embed_query(query, api_key)
+        _fail(str(error))|embed_query(query, api_key) if index else []
     except MissingVectorsError as error:
         write_line(str(error), sys.stderr)
         sys.exit(0)"
+    "unusable-question-exits-zero|$M|        _fail(f\"Frågan {error}\")|        write_line(f\"Frågan {error}\", sys.stderr)
+        sys.exit(0)"
+    "nothing-to-search-is-paid-for|$M|embed_query(query, api_key) if index else []|embed_query(query, api_key)"
     "ask-key-on-stdout|$M|    write_line(f\"Tokens: {answer.input_tokens} in|    write_line(f\"{anthropic_key} Tokens: {answer.input_tokens} in"
-    "ask-key-stripped|$M|ask_model(query, support, api_key)|ask_model(query, support, api_key.strip())"
+    "ask-key-stripped|$M|    api_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")|    api_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\").strip()"
     "ask-keys-swapped|$M|    openai_key = _api_key_or_exit(\"OPENAI_API_KEY\")
-    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
-    chunks|    openai_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    anthropic_key = _anthropic_key_or_exit()
+    chunks|    openai_key = _anthropic_key_or_exit()
     anthropic_key = _api_key_or_exit(\"OPENAI_API_KEY\")
     chunks"
-    "ask-cache-in-working-directory|$M|    try:
-        for chunk|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
-    try:
-        for chunk"
-    "ask-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    "ask-cache-in-working-directory|$M|    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,"
+    "ask-missing-key-exits-zero|$M|    anthropic_key = _anthropic_key_or_exit()
     chunks|    load_dotenv()
     if not os.environ.get(\"ANTHROPIC_API_KEY\"):
         write_line(\"ANTHROPIC_API_KEY saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)
-    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
+    anthropic_key = _anthropic_key_or_exit()
     chunks"
+    "key-for-claude-checked-after-paid-calls|$M|    try:
+        check_key(api_key)
+    except LLMError as error:
+        _fail(f\"Anropet till Claude misslyckades: {error}\")
+    return|    return"
+    "unusable-key-for-claude-exits-zero|$M|        check_key(api_key)
+    except LLMError as error:
+        _fail(f\"Anropet till Claude misslyckades: {error}\")|        check_key(api_key)
+    except LLMError as error:
+        write_line(f\"Anropet till Claude misslyckades: {error}\", sys.stderr)
+        sys.exit(0)"
     "ask-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
-    try:
-        for chunk|    try:
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,|    try:
         chunks = chunk_all(load_documents(data))
     except (ValueError, TypeError):
         sys.exit(0)
-    try:
-        for chunk"
-    "ask-missing-vectors-exits-zero|$M|    try:
-        for chunk|    try:
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,"
+    "ask-missing-vectors-exits-zero|$M|    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,|    try:
         index_for_user(chunks, groups, load_cache(CACHE_PATH))
     except MissingVectorsError as error:
         write_line(str(error), sys.stderr)
         sys.exit(0)
     except UnicodeEncodeError:
         pass
-    try:
-        for chunk"
-    "ask-unsendable-input-exits-zero|$M|        _fail(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\")|        write_line(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\", sys.stderr)
+    index, query_vector = _index_and_query_vector_or_exit(
+        chunks, groups, query, openai_key,"
+    "unsendable-input-exits-zero|$M|        _fail(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\")|        write_line(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
     "ask-no-support-exits-one|$M|        write_line(\"Inget underlag för frågan\")
         return|        write_line(\"Inget underlag för frågan\")
         sys.exit(1)"
-    "ask-api-failure-exits-zero|$M|        _fail(f\"Anropet till Claude misslyckades: {error}\")|        write_line(f\"Anropet till Claude misslyckades: {error}\", sys.stderr)
+    "ask-api-failure-exits-zero|$M|        return ask_model(query, support, api_key)
+    except LLMError as error:
+        _fail(f\"Anropet till Claude misslyckades: {error}\")|        return ask_model(query, support, api_key)
+    except LLMError as error:
+        write_line(f\"Anropet till Claude misslyckades: {error}\", sys.stderr)
         sys.exit(0)"
     "ask-rejected-answer-exits-one|$M|            code=2,|            code=1,"
     "eval-document-failure-exits-zero|$M|    documents = _documents_or_exit(data)
@@ -194,11 +221,12 @@ mutants=(
         openai_key, anthropic_key = anthropic_key, openai_key
     _saved_evaluation_or_exit()
     documents"
-    "eval-answers-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\") if answers else None|    load_dotenv()
+    "eval-answers-missing-key-exits-zero|$M|    anthropic_key = _anthropic_key_or_exit() if answers else None|    load_dotenv()
     if answers and not os.environ.get(\"ANTHROPIC_API_KEY\"):
         write_line(\"ANTHROPIC_API_KEY saknas i miljön eller .env\", sys.stderr)
         sys.exit(0)
-    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\") if answers else None"
+    anthropic_key = _anthropic_key_or_exit() if answers else None"
+    "eval-answers-id-found-after-paid-calls|$M|        _check_sendable_or_exit(chunk.chunk_id for chunk in visible)|        pass"
     "eval-answers-failed-call-exits-zero|$M|        answer = _answer_or_exit(query, support, api_key)
     except RejectedAnswerError:
         return set()|        answer = ask_model(query, support, api_key)
@@ -210,14 +238,34 @@ mutants=(
     "leak-check-missing-key-exits-zero|$C|kan inte köras\")
         sys.exit(1)|kan inte köras\")
         sys.exit(0)"
-    "leak-check-api-failure-exits-zero|$C|misslyckades: {error}\")
-        sys.exit(1)|misslyckades: {error}\")
+    "leak-check-unreadable-dotenv-exits-zero|$C|        write_line(\"FEL filen '.env' kunde inte läsas\")
+        sys.exit(1)|        write_line(\"FEL filen '.env' kunde inte läsas\")
+        sys.exit(0)"
+    "leak-check-unreadable-data-exits-zero|$C|documents.json kunde inte läsas: {error}\")
+        sys.exit(1)|documents.json kunde inte läsas: {error}\")
+        sys.exit(0)"
+    "error-quotes-a-line-break|$D|    if not text.isprintable():|    if not text.isascii():"
+    "error-quotes-a-long-value|$D|    if len(text) > MAX_QUOTED_CHARACTERS:|    if not text:"
+    "error-quotes-the-whole-document-id|$D|({_quoted(doc_id)})|({doc_id})"
+    "error-quotes-the-whole-username|$D|({_quoted(username)})|({username})"
+    "error-quotes-the-whole-case-id|$D|({_quoted(case_id)})|({case_id})"
+    "error-quotes-the-whole-repeated-case-id|$D|({_quoted(case.case_id)})|({case.case_id})"
+    "error-quotes-the-whole-id-that-is-found|$D|{_quoted(found_id)}|{found_id}"
+    "error-quotes-the-whole-id-of-the-case|$D|{_quoted(document_id)}|{document_id}"
+    "error-quotes-the-whole-position|$D|{_quoted(position)}|{position}"
+    "leak-check-unsendable-data-exits-zero|$C|har tecken som inte går att skicka\")
+        sys.exit(1)|har tecken som inte går att skicka\")
+        sys.exit(0)"
+    "leak-check-shortened-options|$C|        allow_abbrev=False,
+|"
+    "leak-check-api-failure-exits-zero|$C|embedding misslyckades: {error}\")
+        sys.exit(1)|embedding misslyckades: {error}\")
         sys.exit(0)"
     "leak-check-missing-vectors-exits-zero|$C|        write_line(f\"FEL {error}\")
         sys.exit(1)|        write_line(f\"FEL {error}\")
         sys.exit(0)"
-    "leak-check-unreadable-questions-exits-zero|$C|kunde inte läsas: {error}\")
-        sys.exit(1)|kunde inte läsas: {error}\")
+    "leak-check-unreadable-questions-exits-zero|$C|eval.json kunde inte läsas: {error}\")
+        sys.exit(1)|eval.json kunde inte läsas: {error}\")
         sys.exit(0)"
     "leak-check-findings-exit-zero|$C|    if any_error:
         sys.exit(1)|    if any_error:
@@ -233,13 +281,17 @@ mutants=(
     "leak-check-lone-option-exits-one|$C|        parser.error(\"--answers och --live måste anges tillsammans\")|        sys.exit(1)"
     "leak-check-answers-key-on-stdout|$C|    write_line(\"Svar på frågor om dolda dokument:\")|    write_line(api_key)
     write_line(\"Svar på frågor om dolda dokument:\")"
-    "leak-check-answers-key-stripped|$C|request_answer(attempt.query, attempt.support, api_key)|request_answer(attempt.query, attempt.support, api_key.strip())"
+    "leak-check-answers-key-stripped|$C|\"kontroll av svaren\")|\"kontroll av svaren\").strip()"
     "leak-check-answers-keys-swapped|$C|    indexes, query_vectors = _indexes|    if anthropic_key is not None:
         openai_key, anthropic_key = anthropic_key, openai_key
     indexes, query_vectors = _indexes"
-    "leak-check-answers-missing-key-exits-zero|$C|        _api_key_or_exit(\"ANTHROPIC_API_KEY\", \"kontroll av svaren\")|        os.environ.get(\"ANTHROPIC_API_KEY\")
-        or write_line(\"FEL ANTHROPIC_API_KEY saknas, kontroll av svaren kan inte köras\")
-        or sys.exit(0)"
+    "leak-check-answers-missing-key-exits-zero|$C|    api_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\", \"kontroll av svaren\")|    api_key = os.environ.get(\"ANTHROPIC_API_KEY\") or \"\"
+    if not api_key:
+        write_line(\"FEL ANTHROPIC_API_KEY saknas, kontroll av svaren kan inte köras\")
+        sys.exit(0)"
+    "leak-check-unusable-key-for-claude-exits-zero|$C|Claude misslyckades: {error}\")
+        sys.exit(1)|Claude misslyckades: {error}\")
+        sys.exit(0)"
     "leak-check-answers-failed-call-exits-zero|$C|misslyckades: {error}\")
             return True|misslyckades: {error}\")
             return False"

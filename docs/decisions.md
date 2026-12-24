@@ -426,9 +426,9 @@ A rejected answer gives a fixed error message on stderr, empty stdout and exit 2
 
 **What the check does not show:** it shows where the quote comes from, not that it answers the question. A quote of a single character is accepted.
 
-**The keys:** `ask` reads `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` before anything is sent, and each goes only to its own provider. An Anthropic key with forbidden characters, however, is not stopped until `create_message`, after the question has gone to OpenAI.
+**The keys:** `ask` reads `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` before anything is sent, and each goes only to its own provider. Since 2026-12-24 it also checks the form of the Anthropic key first, see "Wrong input stops before any request" below.
 
-**Errors:** a failed call to Claude gives `Anropet till Claude misslyckades: <reason>` and exit 1. An OpenAI key with forbidden characters gives `Embedding misslyckades: nyckeln är tom eller har otillåtna tecken` and exit 1. If the question, or the ID or text of a document the user may see, cannot be encoded, `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` is written, with exit 1, and nothing is sent. This applies to every document the user may see, not only to the support, because the support is not known until OpenAI has embedded the question. `semantic` still gives a traceback for such a question or text. That is a fault that existed before `ask` and is not fixed here.
+**Errors:** a failed call to Claude gives `Anropet till Claude misslyckades: <reason>` and exit 1. An OpenAI key with forbidden characters gives `Embedding misslyckades: nyckeln är tom eller har otillåtna tecken` and exit 1. If the question, or the ID or text of a document the user may see, cannot be encoded, `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` is written, with exit 1, and nothing is sent. This applies to every document the user may see, not only to the support, because the support is not known until OpenAI has embedded the question. Since 2026-12-24 `semantic` gives the same error.
 
 **Alternative:** a single function that returns an answer or `None`. Rejected, because the leak check and the measurement need to tell "no support" from a rejected answer. Instead `find_support` picks the support and `ask_model` asks the model.
 
@@ -462,6 +462,8 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 **Later:** since 2026-12-24 `embed` also stops before any request when it finds that the cache cannot be saved, see "`embed` and `eval` check that they can save before the paid calls" below.
 
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
+
+**Later:** since 2026-12-24 those crashes are fixed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
 
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
 
@@ -538,7 +540,7 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 - A `reports/eval.md` that cannot be read gives `Filen 'reports/eval.md' kunde inte läsas.` and exit 1 before anything is sent. This applies to a folder in the file's place, a file without read permission and a file that is not UTF-8. Before, the folder gave a traceback after the request to OpenAI, and the other two were replaced.
 - A document text that cannot be encoded, such as the JSON escape `"\ud800"`, gives `Ett dokument har tecken som inte går att skicka` and exit 1 before anything is sent, if any user may see the document. Before, it gave a traceback.
 
-**Remaining:** a document ID that cannot be encoded stops `eval --answers` only after the request to OpenAI. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
+**Remaining:** since 2026-12-24 a document ID that cannot be encoded also stops `eval --answers` before any request, see "Wrong input stops before any request" below. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
 
 **Later:** since 2026-12-24 a folder `reports` without write permission stops both modes before any request, and `eval` leaves the line breaks and the blank lines outside its section as they are. See "`embed` and `eval` check that they can save before the paid calls" below.
 
@@ -558,6 +560,72 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 Most visible cases without an approved answer never reached Claude. The threshold stopped 14 of the 16. The approved answer in a case with a hidden target document quotes another document, one that the user may see. This is one run, so it does not show how much the shares vary between runs. One case changes the first or the second share by 0.010.
 
 **Check:** `tests/test_eval_command.py` runs both modes with both APIs stubbed. One test quotes every sent chunk and requires the second and third shares to then be the same as in the row for `top_k` 3 and the threshold 0.50 in "Hämtning". `tests/test_evaluation.py` tests the shares and the replacement of sections. The mutants with `eval-answers` in the name, `eval-unreadable-saved-file-exits-zero` and `eval-unsendable-document-exits-zero` in `scripts/lock_mutants.sh` lock the keys and the exit codes.
+
+## 2026-12-24: Wrong input stops before any request
+
+**Decision:** a command that calls OpenAI or Claude checks the input in the table before its first request. Wrong input gives a short error and exit 1, and nothing is sent. The report and `search` send nothing, but they give a short error in the same way. `check_leaks.py` writes its errors on stdout, the other commands on stderr:
+
+| Input | Command | Text |
+| --- | --- | --- |
+| A question that is empty or has only whitespace | `semantic`, `ask` | `Frågan saknar text` |
+| A question that is longer than 8,192 bytes in UTF-8 | `semantic`, `ask` | `Frågan är längre än 8192 byte` |
+| Such a question in `data/eval.json` | `eval`, `eval --answers` | `Frågorna i data/eval.json kunde inte läsas: <error>` |
+| | `check_leaks.py` | `FEL frågorna i data/eval.json kunde inte läsas: <error>` |
+| The question, or the ID or text of a document that the user may see, cannot be encoded | `semantic`, `ask` | `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka` |
+| The document ID of a hit cannot be encoded | `search` | `Ett dokument har tecken som inte går att skicka` |
+| The text of a document cannot be encoded | `embed` | the same |
+| The ID of a document that some user may see cannot be encoded | `eval --answers` | the same |
+| The ID of any document, or the text of a document that some user may see, cannot be encoded | `check_leaks.py` | `FEL ett dokument har tecken som inte går att skicka` |
+| A username cannot be encoded | `check_leaks.py` | `FEL ett användarnamn har tecken som inte går att skicka` |
+| A `case_id` cannot be encoded | `check_leaks.py` | `FEL ett case_id i data/eval.json har tecken som inte går att skicka` |
+| `ANTHROPIC_API_KEY` has forbidden characters | `ask`, `eval --answers` | `Anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
+| | `check_leaks.py --answers --live` | `FEL anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
+| `.env` is a file that cannot be opened or is not UTF-8, or it sets a variable to a value with a NUL character | `embed`, `semantic`, `ask`, `eval` | `Filen '.env' kunde inte läsas.` |
+| | `check_leaks.py` | `FEL filen '.env' kunde inte läsas` |
+| `data/documents.json` is missing, cannot be read or is not JSON, or its documents or users are invalid | `check_leaks.py` | `FEL data/documents.json kunde inte läsas: <error>` |
+| Data that the report cannot count | the report | `Rapporten kunde inte skapas: <error>` |
+| The finished report cannot be encoded | the report | `Rapporten kunde inte skapas: den har tecken som inte går att skriva som UTF-8` |
+
+`check_leaks.py` also takes only whole option names, as `eval` does.
+
+**Values in an error:** an error about the documents, the users or the questions can quote an ID, a username, a `case_id` or a position. The value is always on one line. If it has a character that Python does not count as printable, such as a line break, the error writes it with Python's escapes, such as `\n`. If the text is then longer than 60 characters, `...` replaces the rest. This also holds for `Dokumenten kunde inte chunkas: <error>` and `Användarna kunde inte läsas: <error>` in `main.py`.
+
+**Why:** a test of `main` on 2026-12-24 found input that gave a traceback, and input that was paid for before the error came. With `ANTHROPIC_API_KEY='stub anthropic'`, `ask` had one question embedded, and `eval --answers` and `check_leaks.py --answers --live` had 30 each. `check_leaks.py --a --l` started the paid check.
+
+**The longest question:** `text-embedding-3-small` takes at most 8,192 tokens, according to [OpenAI's guide to embeddings](https://developers.openai.com/api/docs/guides/embeddings.md), read 2026-12-24. The program cannot count tokens, but a token is at least one byte. A question of at most 8,192 bytes is therefore never too long. The limit also stops some questions that OpenAI would take. For example, `å` is two bytes, so 4,097 of them are too many.
+
+**Nothing to search:** when the user may see no chunk, `semantic` answers `0 träffar` and `ask` answers `Inget underlag för frågan`, with exit 0 and without a request. Before, both had the question embedded first.
+
+**One hit:** `search` writes `1 träff`. Before, it wrote `1 träffar`.
+
+**What does not stop a command:** a value that the command neither sends nor prints.
+- `embed` and `eval` without `--answers` take a document ID that cannot be encoded, and both modes of `eval` take such a `case_id`.
+- `search`, `semantic` and `ask` take a document that the user may not see, whatever characters it has. `search` also takes one that is not a hit.
+- `check_leaks.py` is stricter. It prints the ID of a document without a marker, also when no user may see the document, so every ID must be possible to print.
+- A folder named `.env` is ignored. So is a variable in `.env` that the environment already has, also when its value in `.env` has a NUL character.
+
+**Behavior changes:**
+- Much of the input in the table gave a traceback and exit 1 before, in some cases after a paid request.
+- A blank or too long question was sent, and so was one in `data/eval.json`.
+- `search` and `semantic` printed a document ID with a character from `\udc80` to `\udcff` as a single byte, with exit 0. Now they stop. `semantic` also stops when a document that the user may see has an ID that cannot be encoded, but is not a hit. Before, it answered.
+- `eval --answers` stopped at a document ID that cannot be encoded only after the request to OpenAI, and also after calls to Claude when an earlier case had support without that ID. When no case had support with that ID, it finished with exit 0.
+- `check_leaks.py` could pass with exit 0 although an ID or a `case_id` could not be encoded, because it did not print it. It could also pass with a character from `\udc80` to `\udcff` in a username, and it printed that character as a single byte.
+- `check_leaks.py` now reads the users with `load_users`, as `main.py` does. A `username` that is `null`, empty or a number stops it, and so does a `groups` that is not a list of strings.
+- The report stops when `documents`, `users`, `groups` or `classifications` is not a list. Before, this input also gave a report, when the groups and the classifications of the documents were strings:
+  - An empty string or object for any of the four.
+  - A string or an object with content for `groups` or `classifications`. The report listed a name from a document as unknown only when the string did not contain it, or when the object did not have it as a key.
+  - Any value for `groups` or `classifications`, when no document had a name to look up.
+- The report stops when `groups` for a user is `null`, a number, `true` or `false`. Before, it gave a report when there was no document.
+- `ask` and `eval --answers` report a wrong key for Claude before they read the documents, the questions, the cache or `reports/eval.md`. `check_leaks.py --answers --live` reports it before the ordinary check, whose lines it then no longer prints.
+- When the user may see no chunk, the form of `OPENAI_API_KEY` is not checked, because the key is not used. The key must still be there.
+- An error quoted the whole value as it was. With 1,000 line breaks in a username and `groups` that is `null`, `main.py search` wrote 1,001 lines.
+- `check_leaks.py` with `--h`, `--he` or `--hel` now exits with 2. Before, it showed the help. `-h` and `--help` are as before.
+
+**Alternatives:**
+- Check the characters in `load_documents` and `load_users`. Rejected, because one hidden document would then stop every user's search.
+- Count the tokens with OpenAI's tokenizer. Rejected, because it is one more dependency, and it only helps for questions with more than 8,192 bytes and at most 8,192 tokens.
+
+**Check:** `scripts/lock_mutants.sh` has a mutant for each kind of error in the table. It also has mutants for a key or a document ID that is checked only after a paid request, for the request when there is nothing to search, for the shortened options and for each place where an error quotes a value. The tests with `before_any_request` in the name in `tests/test_cli.py` and `tests/test_check_leaks.py` lock the text, the exit code and that nothing is sent. `test_an_error_quotes_a_value_on_one_short_line` in `tests/test_models.py` locks how a value is quoted. `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` has no known faults left.
 
 ## 2026-12-24: The log does not repeat what the server answers
 

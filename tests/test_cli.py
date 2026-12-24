@@ -13,6 +13,7 @@ from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.embeddings import cache_key
 from permission_aware_rag.models import load_documents
 from tests.conftest import (
+    ANTHROPIC_KEY,
     API_KEY,
     DATA_FILE,
     DOTENV_KEY,
@@ -41,12 +42,18 @@ ASK = [*MAIN, "ask", "--user", "per.vall", "--query", "a"]
 EVAL = [*MAIN, "eval"]
 EVAL_ANSWERS = [*EVAL, "--answers"]
 CHECK_LEAKS = ["check_leaks.py"]
+CHECK_ANSWERS = [*CHECK_LEAKS, "--answers", "--live"]
 API_COMMANDS = [EMBED, SEMANTIC, ASK, EVAL, EVAL_ANSWERS, CHECK_LEAKS]
 EVAL_QUESTIONS = [case["query"] for case in load_eval_data()["cases"]]
 SEEN_BY_PER_ONLY = "DOC-016-p15-c0"
 SEEN_BY_NOBODY = "DOC-019-p18-c0"
 CHUNKS_SEEN_BY_PER = 66
 CHUNKS_SEEN_BY_THE_FIRST_USER = 48
+UNENCODABLE = ["\ud800", "DOC-\udc80-1"]
+UNSENDABLE_DOCUMENT = "Ett dokument har tecken som inte går att skicka\n"
+UNSENDABLE_INPUT = (
+    "Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\n"
+)
 ABSENT = object()
 ALL_BUT_ONE = [1.0] * (FAKE_DIMENSIONS - 1)
 UNUSABLE_VECTORS: dict[str, object] = {
@@ -438,6 +445,104 @@ def test_unreadable_file_exits_with_one(
     assert result.out == ""
 
 
+def without(key: str) -> dict[str, Any]:
+    return {name: value for name, value in clean_data().items() if name != key}
+
+
+def with_document(**changes: object) -> dict[str, Any]:
+    data = clean_data()
+    return data | {"documents": [data["documents"][0] | changes]}
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        *[
+            (without(key), f"'{key}' saknas")
+            for key in ("company", "groups", "classifications", "documents", "users")
+        ],
+        *[
+            (clean_data() | {key: None}, f"'{key}' saknas")
+            for key in ("groups", "classifications", "documents", "users")
+        ],
+        *[
+            (clean_data() | {key: value}, f"'{key}' måste vara en lista")
+            for key in ("groups", "classifications", "documents", "users")
+            for value in (7, "", {}, "it Internal", {"it": 1, "Internal": 1})
+        ],
+        *[
+            (clean_data() | {key: [None]}, f"{key}[0]: posten måste vara ett objekt")
+            for key in ("documents", "users")
+        ],
+        *[
+            (
+                with_document(**{key: ["it"]}),
+                f"documents[0]: fältet '{key}' måste vara en sträng",
+            )
+            for key in ("id", "department", "classification")
+        ],
+        *[
+            (
+                with_document(allowed_groups=groups),
+                (
+                    "documents[0]: "
+                    "fältet 'allowed_groups' måste vara en lista med strängar"
+                ),
+            )
+            for groups in (None, 7, [["it"]])
+        ],
+        (
+            clean_data() | {"users": [{"groups": ["it"]}]},
+            "users[0]: fältet 'username' saknas",
+        ),
+        (
+            clean_data() | {"users": [{"username": "per.vall", "groups": None}]},
+            "users[0]: fältet 'groups' måste vara en lista med strängar",
+        ),
+        (
+            clean_data()
+            | {"documents": [], "users": [{"username": "per.vall", "groups": None}]},
+            "users[0]: fältet 'groups' måste vara en lista med strängar",
+        ),
+    ],
+)
+def test_data_the_report_cannot_read_exits_with_one(
+    run_script: ScriptRunner, tmp_path: Path, data: dict[str, Any], error: str,
+) -> None:
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert (result.code, result.out) == (1, "")
+    assert result.err == f"Rapporten kunde inte skapas: {error}\n"
+    assert not (tmp_path / "reports").exists()
+
+
+@pytest.mark.parametrize("broken", UNENCODABLE)
+@pytest.mark.parametrize("key", ["documents", "users"])
+def test_a_report_that_cannot_be_encoded_exits_with_one(
+    run_script: ScriptRunner, tmp_path: Path, key: str, broken: str,
+) -> None:
+    data = clean_data()
+    data["documents"][0]["allowed_groups"] = []
+    data[key][0]["id" if key == "documents" else "username"] = broken
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert (result.code, result.out) == (1, "")
+    assert result.err == (
+        "Rapporten kunde inte skapas: den har tecken som inte går att skriva "
+        "som UTF-8\n"
+    )
+    assert not (tmp_path / "reports").exists()
+
+
+def test_a_text_that_cannot_be_encoded_and_is_not_in_the_report_changes_nothing(
+    run_script: ScriptRunner, tmp_path: Path,
+) -> None:
+    file = write_data(tmp_path, with_document(text="\ud800", title="\ud800"))
+
+    assert run_script("main.py", file).out == CLEAN_REPORT + "\n"
+
+
 @pytest.mark.parametrize("argument", ["", "."])
 def test_a_path_that_is_not_a_file_exits_with_one(
     run_script: ScriptRunner,
@@ -556,11 +661,133 @@ def test_the_key_comes_from_the_environment_before_dotenv(
     assert key_fragments_in(result.shown, key) == []
 
 
-def test_search_lists_visible_chunks(run_script: ScriptRunner) -> None:
-    result = run_script(*MAIN, "search", "--user", "revisor.extern", "--query", "nv-")
+@pytest.mark.parametrize(
+    ("query", "shown"),
+    [
+        ("nv-", "DOC-007-p6-c0\nDOC-010-p9-c0\n2 träffar\n"),
+        ("nv-07", "DOC-007-p6-c0\n1 träff\n"),
+        ("nv-01", "0 träffar\n"),
+    ],
+)
+def test_search_lists_visible_chunks(
+    run_script: ScriptRunner, query: str, shown: str,
+) -> None:
+    result = run_script(*MAIN, "search", "--user", "revisor.extern", "--query", query)
+
+    assert (result.code, result.out) == (0, shown)
+
+
+@pytest.mark.parametrize("doc_id", UNENCODABLE)
+def test_search_stops_only_when_a_hit_has_an_id_that_cannot_be_encoded(
+    run_script: ScriptRunner, tmp_path: Path, doc_id: str,
+) -> None:
+    data = clean_data()
+    [document] = data["documents"]
+    data["documents"] = [document, document | {"id": doc_id, "text": "skrivare"}]
+    search = ["main.py", write_data(tmp_path, data), "search", "--user"]
+
+    hit = run_script(*search, "per.vall", "--query", "r")
+    no_hit = run_script(*search, "per.vall", "--query", "servrar")
+    hidden = run_script(*search, "gäst", "--query", "r")
+
+    assert (hit.code, hit.out, hit.err) == (1, "", UNSENDABLE_DOCUMENT)
+    assert (no_hit.code, no_hit.out) == (0, "DOC-001-p0-c0\n1 träff\n")
+    assert (hidden.code, hidden.out) == (0, "0 träffar\n")
+
+
+@pytest.mark.parametrize(
+    ("changes", "query"),
+    [
+        *[({"id": doc_id}, "a") for doc_id in UNENCODABLE],
+        *[({"text": text}, "a") for text in UNENCODABLE],
+        ({}, "\udcff"),
+    ],
+)
+def test_semantic_stops_before_any_request_when_something_cannot_be_encoded(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    changes: dict[str, str],
+    query: str,
+) -> None:
+    data = clean_data()
+    run_script("main.py", write_data(tmp_path, data), "embed")
+    openai.requests.clear()
+    data["documents"][0] |= changes
+    semantic = ["main.py", write_data(tmp_path, data), "semantic", "--query", query]
+
+    result = run_script(*semantic, "--user", "per.vall")
+
+    assert (result.code, result.out, result.err) == (1, "", UNSENDABLE_INPUT)
+    assert openai.requests == []
+
+
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize(
+    ("query", "error"),
+    [
+        ("", "Frågan saknar text\n"),
+        (" \t\n\u00a0", "Frågan saknar text\n"),
+        ("å" * 4096 + "a", "Frågan är längre än 8192 byte\n"),
+        ("a" * 100_000, "Frågan är längre än 8192 byte\n"),
+    ],
+    ids=["empty", "blank", "one-byte-too-long", "100000-characters"],
+)
+@pytest.mark.parametrize("command", ["semantic", "ask"])
+def test_a_blank_or_too_long_question_stops_before_any_request(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    command: str,
+    query: str,
+    error: str,
+) -> None:
+    result = run_script(*MAIN, command, "--user", "per.vall", "--query", query)
+
+    assert (result.code, result.out, result.err) == (1, "", error)
+    assert openai.requests == []
+
+
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize("command", ["semantic", "ask"])
+def test_the_longest_question_is_sent_as_it_is(
+    openai: FakeOpenAI, run_script: ScriptRunner, command: str,
+) -> None:
+    query = " " + "å" * 4095 + "a"
+
+    result = run_script(*MAIN, command, "--user", "per.vall", "--query", query)
 
     assert result.code == 0
-    assert result.out == "DOC-007-p6-c0\nDOC-010-p9-c0\n2 träffar\n"
+    assert [request["json"]["input"] for request in openai.requests] == [[query]]
+
+
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize("field", ["id", "text"])
+def test_a_hidden_document_that_cannot_be_encoded_does_not_stop_semantic(
+    run_script: ScriptRunner, tmp_path: Path, field: str,
+) -> None:
+    data = clean_data()
+    data["documents"][0][field] = "\ud800"
+    file = write_data(tmp_path, data)
+
+    result = run_script(
+        "main.py", file, "semantic", "--user", "gäst", "--query", "a",
+    )
+
+    assert (result.code, result.out, result.err) == (0, "0 träffar\n", "")
+
+
+@pytest.mark.parametrize("text", UNENCODABLE)
+def test_embed_stops_before_any_request_when_a_text_cannot_be_encoded(
+    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path, text: str,
+) -> None:
+    data = clean_data()
+    [document] = data["documents"]
+    data["documents"] = [document, document | {"allowed_groups": [], "text": text}]
+
+    result = run_script("main.py", write_data(tmp_path, data), "embed")
+
+    assert (result.code, result.out, result.err) == (1, "", UNSENDABLE_DOCUMENT)
+    assert openai.requests == []
 
 
 @pytest.mark.usefixtures("no_dotenv")
@@ -847,6 +1074,71 @@ def test_spaces_around_the_key_for_openai_are_refused_and_not_stripped(
     assert key_fragments_in(result.shown) == []
 
 
+@pytest.mark.usefixtures("filled_cache")
+@pytest.mark.parametrize("ending", [" ", "å"])
+@pytest.mark.parametrize("command", [ASK, EVAL_ANSWERS, CHECK_ANSWERS])
+def test_a_key_that_claude_cannot_get_stops_before_any_request(
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+    ending: str,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", f"{ANTHROPIC_KEY}{ending}")
+
+    result = run_script(*command)
+
+    reason = "misslyckades: nyckeln är tom eller har otillåtna tecken\n"
+    shown = (
+        (f"FEL anropet till Claude {reason}", "")
+        if command == CHECK_ANSWERS
+        else ("", f"Anropet till Claude {reason}")
+    )
+    assert (result.code, (result.out, result.err)) == (1, shown)
+    assert openai.requests == []
+    assert key_fragments_in(result.shown, ANTHROPIC_KEY) == []
+
+
+def refuse_to_read(path: Path) -> None:
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip("this user reads a file with mode 000, as root and Windows do")
+
+
+def write_a_byte_that_is_not_utf_8(path: Path) -> None:
+    path.write_bytes(path.read_bytes() + b"# \xff\n")
+
+
+def write_a_nul_after_the_key(path: Path) -> None:
+    path.write_text(f"OPENAI_API_KEY={DOTENV_KEY}\0\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [refuse_to_read, write_a_byte_that_is_not_utf_8, write_a_nul_after_the_key],
+)
+@pytest.mark.parametrize("command", [*API_COMMANDS, CHECK_ANSWERS])
+def test_a_dotenv_file_that_cannot_be_read_exits_with_one(
+    dotenv_key: DotenvKey,
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    command: list[str],
+    spoil: Callable[[Path], None],
+) -> None:
+    spoil(tmp_path / ".env")
+
+    result = run_script(*command)
+
+    shown = (
+        ("FEL filen '.env' kunde inte läsas\n", "")
+        if command[0] == "check_leaks.py"
+        else ("", "Filen '.env' kunde inte läsas.\n")
+    )
+    assert (result.code, (result.out, result.err)) == (1, shown)
+    assert dotenv_key.openai.requests == []
+    assert key_fragments_in(result.shown, DOTENV_KEY) == []
+
+
 @pytest.mark.parametrize(
     ("command", "questions"),
     [
@@ -985,7 +1277,6 @@ def test_an_unreadable_cache_stops_semantic_until_embed_rebuilds_it(
     assert run_script(*SEMANTIC).code == 0
 
 
-@pytest.mark.usefixtures("openai")
 @pytest.mark.parametrize(
     ("command", "out"),
     [
@@ -994,18 +1285,26 @@ def test_an_unreadable_cache_stops_semantic_until_embed_rebuilds_it(
         ("ask", "Inget underlag för frågan\n"),
     ],
 )
-def test_a_user_without_groups_sees_nothing(
+def test_nothing_to_search_gives_the_empty_result_without_a_request(
+    openai: FakeOpenAI,
     run_script: ScriptRunner,
     tmp_path: Path,
     command: str,
     out: str,
 ) -> None:
-    result = run_script(
-        "main.py", write_data(tmp_path, clean_data()), command, "--user", "gäst",
-        "--query", "a",
-    )
+    data = clean_data()
+    everything: list[object] = data["documents"]
+    nothing: list[object] = []
+    results = [
+        run_script(
+            "main.py", write_data(tmp_path, data | {"documents": documents}), command,
+            "--user", username, "--query", "a",
+        )
+        for username, documents in [("gäst", everything), ("per.vall", nothing)]
+    ]
 
-    assert (result.code, result.out, result.err) == (0, out, "")
+    assert [(run.code, run.out, run.err) for run in results] == [(0, out, "")] * 2
+    assert openai.requests == []
 
 
 @pytest.fixture

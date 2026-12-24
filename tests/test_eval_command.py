@@ -626,6 +626,36 @@ def test_a_document_that_cannot_be_sent_and_nobody_may_see_changes_nothing(
     assert (result.code, result.out, result.err) == (0, MEASUREMENT + "\n", "")
 
 
+@pytest.mark.parametrize("doc_id", ["\ud800", "DOC-\udc80-1"])
+def test_a_visible_document_id_that_cannot_be_sent_stops_only_the_answers(
+    openai: FakeOpenAI, anthropic: FakeAnthropic, eval_app: EvalApp, doc_id: str,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    documents = [*DOCUMENTS[:-1], DOCUMENTS[-1] | {"id": doc_id}]
+
+    stopped = eval_app.run(USERS, CASES, *ANSWERS, documents=documents)
+
+    assert (stopped.code, stopped.out, stopped.err) == (1, "", UNSENDABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
+
+    assert eval_app.run(USERS, CASES, documents=documents).out == MEASUREMENT + "\n"
+
+
+@pytest.mark.usefixtures("openai")
+def test_a_document_id_that_cannot_be_sent_and_nobody_may_see_changes_no_answer(
+    eval_app: EvalApp,
+) -> None:
+    eval_app.write_cache()
+    hidden = DOCUMENTS[-1] | {"allowed_groups": ["ledning"], "id": "\ud800"}
+
+    usual = eval_app.run(USERS, CASES, *ANSWERS)
+    result = eval_app.run(USERS, CASES, *ANSWERS, documents=[*DOCUMENTS, hidden])
+
+    assert (result.code, result.out) == (0, usual.out)
+
+
 def reject_the_fourth_question(request: httpx.Request) -> httpx.Response:
     if sent_parts(request)[0] == {"question": FIVE_QUESTIONS[3]}:
         return answered(content=[text_block(excerpts_text())])
