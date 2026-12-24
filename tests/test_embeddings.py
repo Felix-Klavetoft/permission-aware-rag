@@ -194,15 +194,16 @@ def test_transient_failures_are_retried(
     assert len(openai.requests) == 2
 
 
+def damaged_answer(status: int, headers: dict[str, str]) -> httpx.Response:
+    sent = [(name.encode(), value.encode()) for name, value in headers.items()]
+    return httpx.Response(status, headers=sent, stream=httpx.ByteStream(b"not gzip"))
+
+
 @pytest.mark.parametrize(
     ("status", "headers", "error"),
     [
         (200, {"Content-Encoding": "gzip"}, "DecodingError"),
         (302, {"Location": "http://x:abc/"}, "RemoteProtocolError"),
-        (302, {"Location": "https://xn--/"}, "IDNAError"),
-        (302, {"Location": "xn--::1"}, "InvalidURL"),
-        (302, {"Location": ":https://["}, "ValueError"),
-        (302, {"Location": "/", "Set-Cookie": "a=ö; Path=/"}, "UnicodeEncodeError"),
     ],
 )
 def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
@@ -212,15 +213,7 @@ def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
     headers: dict[str, str],
     error: str,
 ) -> None:
-    sent = headers.items()
-    network.answers.extend(
-        httpx.Response(
-            status,
-            headers=[(name.encode(), value.encode()) for name, value in sent],
-            stream=httpx.ByteStream(b"not gzip"),
-        )
-        for _ in range(3)
-    )
+    network.answers.extend(damaged_answer(status, headers) for _ in range(3))
 
     with pytest.raises(EmbeddingError, match=rf"^gav upp efter 3 försök: {error}$"):
         embed_texts(["a"], API_KEY)
@@ -231,6 +224,65 @@ def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
     assert [str(request.url) for request in network.requests] == [
         OPENAI_EMBEDDINGS_URL,
     ] * 3
+
+
+def assert_stops_at_once(
+    network: FakeNetwork, capsys: pytest.CaptureFixture[str], error: str,
+) -> None:
+    with pytest.raises(EmbeddingError) as caught:
+        embed_texts(["a"], API_KEY)
+
+    assert str(caught.value) == (
+        f"anropet avbröts med {error}, "
+        "kontrollera inställningarna för proxy och certifikat"
+    )
+    assert capsys.readouterr().err == ""
+    assert network.sleeps == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "error"),
+    [
+        ({"Location": "https://xn--/"}, "IDNAError"),
+        ({"Location": "xn--::1"}, "InvalidURL"),
+        ({"Location": ":https://["}, "ValueError"),
+        ({"Location": "/", "Set-Cookie": "a=ö; Path=/"}, "UnicodeEncodeError"),
+    ],
+)
+def test_a_redirect_that_httpx_cannot_prepare_fails_at_once(
+    network: FakeNetwork,
+    capsys: pytest.CaptureFixture[str],
+    headers: dict[str, str],
+    error: str,
+) -> None:
+    network.answers.append(damaged_answer(302, headers))
+
+    assert_stops_at_once(network, capsys, error)
+
+    assert len(network.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "error"),
+    [
+        (("HTTPS_PROXY", "http://user:password@127.0.0.1:bad"), "InvalidURL"),
+        (("HTTPS_PROXY", "ftp://user:password@127.0.0.1:1"), "ValueError"),
+        (("HTTPS_PROXY", "socks5://user:password@127.0.0.1:1"), "ImportError"),
+        (("SSL_CERT_FILE", "missing.pem"), "FileNotFoundError"),
+    ],
+)
+def test_a_setting_that_httpx_cannot_use_fails_at_once_before_any_request(
+    network: FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    setting: tuple[str, str],
+    error: str,
+) -> None:
+    monkeypatch.setenv(*setting)
+
+    assert_stops_at_once(network, capsys, error)
+
+    assert network.requests == []
 
 
 def test_gives_up_after_max_attempts_with_backoff(
