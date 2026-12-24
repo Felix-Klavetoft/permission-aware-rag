@@ -26,9 +26,11 @@
 
 ## 2026-12-02: Report mode and search mode
 
-**Decision:** Without a username, the report is built, printed and saved in `reports/report.md`. With a username, only the search runs, and the report is neither printed nor saved. If there is no search term, all documents the user may see are shown.
+**Decision:** Without a username, the report is built, printed and saved in `reports/report.md`. With a username, only the search runs, and the report is neither printed nor saved.
 
-**Why:** The search results must be clear and follow the user's access rights. Showing all visible documents when there is no search term lets the user browse without bypassing the access filter.
+**Why:** The search results must be clear and follow the user's access rights.
+
+**Later:** `search` requires `--query`. At first, a search without a search term showed all documents the user may see.
 
 ## 2026-12-02: Restricted documents and department groups
 
