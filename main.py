@@ -218,21 +218,23 @@ def _ask(data: Data, username: str, query: str) -> None:
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
-def _save_report(name: str, current_text: Callable[[], str]) -> None:
+def _save_report(
+    name: str, current_text: Callable[[], str], newline: str | None = None,
+) -> None:
     folder = Path("reports")
     folder.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=folder) as own_folder:
         unfinished = Path(own_folder) / name
         written = None
         while written != (text := current_text()):
-            unfinished.write_text(text, encoding="utf-8")
+            unfinished.write_text(text, encoding="utf-8", newline=newline)
             written = text
         unfinished.replace(folder / name)
 
 
 def _saved_evaluation_or_exit() -> str:
     try:
-        return Path("reports/eval.md").read_text(encoding="utf-8")
+        return Path("reports/eval.md").read_text(encoding="utf-8", newline="")
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError):
@@ -341,7 +343,11 @@ def _eval(data: Data, *, answers: bool) -> None:
             len(cases), len(groups_per_user), answer_trials, *ASK_LIMITS,
         )
     write_line(with_section("", section))
-    _save_report("eval.md", lambda: with_section(_saved_evaluation_or_exit(), section))
+    _save_report(
+        "eval.md",
+        lambda: with_section(_saved_evaluation_or_exit(), section, os.linesep),
+        newline="",
+    )
 
 
 def _report(data: Data) -> None:

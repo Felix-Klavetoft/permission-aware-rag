@@ -242,7 +242,7 @@ def test_the_sums_are_compared_as_exact_fractions(
         ),
         (
             "# Min rubrik\n\nMin text\n\n## Svar 2025\n\na\n\n## Svar\n\nförra\n",
-            "# Min rubrik\n\nMin text\n\n## Svar 2025\n\na\n\n## Svar\n\nnya",
+            "# Min rubrik\n\nMin text\n\n## Svar 2025\n\na\n\n## Svar\n\nnya\n",
         ),
         ("## Hämtning\n\na", "# Mätning\n\n## Hämtning\n\na\n\n## Svar\n\nnya"),
         (
@@ -321,7 +321,6 @@ line_breaks = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.xfail(reason="other text changes", strict=True)
 @line_breaks
 @pytest.mark.parametrize(
     ("before", "after"),
@@ -344,7 +343,6 @@ def test_a_section_is_replaced_without_a_change_around_it(
     assert with_section(saved, NEW_ANSWERS) == expected
 
 
-@pytest.mark.xfail(reason="three of the twelve cases already pass")
 @line_breaks
 @pytest.mark.parametrize(
     ("saved", "added"),
@@ -365,7 +363,6 @@ def test_a_new_section_comes_last_after_a_blank_line(
     assert with_section(saved, NEW_ANSWERS) == expected
 
 
-@pytest.mark.xfail(reason="other text changes", strict=True)
 def test_a_section_gets_the_first_line_break_of_a_file_that_mixes_them() -> None:
     saved = f"# Mätning\r\n\n{OLD_ANSWERS}\n\r\n# Eget\n"
 

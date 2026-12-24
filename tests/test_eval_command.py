@@ -508,7 +508,6 @@ def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
     assert (openai.requests, anthropic.requests) == ([], [])
 
 
-@pytest.mark.xfail(reason="other text changes", raises=AssertionError, strict=True)
 @pytest.mark.parametrize(
     ("options", "own"),
     [(RETRIEVAL, LAST_RETRIEVAL_SECTION), (ANSWERS, LAST_ANSWERS_SECTION)],

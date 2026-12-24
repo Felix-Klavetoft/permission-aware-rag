@@ -162,10 +162,12 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     write_text = Path.write_text
 
-    def cut_short(self: Path, data: str, encoding: str) -> int:
+    def cut_short(
+        self: Path, data: str, encoding: str, newline: str | None = None,
+    ) -> int:
         if "reports" not in self.parts:
-            return write_text(self, data, encoding=encoding)
-        write_text(self, data[:5], encoding=encoding)
+            return write_text(self, data, encoding=encoding, newline=newline)
+        write_text(self, data[:5], encoding=encoding, newline=newline)
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(Path, "write_text", cut_short)
@@ -193,8 +195,10 @@ def overlap_the_next_save_under_reports(
 ) -> None:
     write_text = Path.write_text
 
-    def write_then_let_the_other_run(self: Path, data: str, encoding: str) -> int:
-        written = write_text(self, data, encoding=encoding)
+    def write_then_let_the_other_run(
+        self: Path, data: str, encoding: str, newline: str | None = None,
+    ) -> int:
+        written = write_text(self, data, encoding=encoding, newline=newline)
         if "reports" in self.parts:
             monkeypatch.setattr(Path, "write_text", write_text)
             other_run()
