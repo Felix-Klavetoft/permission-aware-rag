@@ -9,8 +9,9 @@ import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import dotenv
 import httpx
@@ -23,6 +24,8 @@ from permission_aware_rag.console import write_line
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "documents.json"
 EVAL_FILE = ROOT / "data" / "eval.json"
+ROOM_FOR_THE_CHECK = 10
+LONG_NAME = 200
 KEY_PREFIX = "sk-proj-"
 ANTHROPIC_KEY_PREFIX = "sk-ant-"
 API_KEY = KEY_PREFIX + "QQQQqqqqXXXXxxxxZZZZzzzzWWWWwwww" * 5
@@ -161,18 +164,38 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
-def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_text = Path.write_text
+def _change_writes(
+    monkeypatch: pytest.MonkeyPatch,
+    folder: Path,
+    change: Callable[[Callable[[str], int], str], int],
+) -> None:
+    open_file = Path.open
 
-    def cut_short(
-        self: Path, data: str, encoding: str, newline: str | None = None,
-    ) -> int:
-        if "reports" not in self.parts or not data:
-            return write_text(self, data, encoding=encoding, newline=newline)
-        write_text(self, data[:5], encoding=encoding, newline=newline)
+    def open_and_change(
+        self: Path,
+        mode: str = "r",
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[Any]:
+        file = open_file(self, mode, encoding=encoding, errors=errors, newline=newline)
+        if mode != "r" and self.is_relative_to(folder):
+            monkeypatch.setattr(file, "write", partial(change, file.write))
+        return file
+
+    monkeypatch.setattr(Path, "open", open_and_change)
+
+
+def fill_the_disk(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, room: int = ROOM_FOR_THE_CHECK,
+) -> None:
+    def cut_short(write: Callable[[str], int], text: str) -> int:
+        if len(text) <= room:
+            return write(text)
+        write(text[:room])
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
-    monkeypatch.setattr(Path, "write_text", cut_short)
+    _change_writes(monkeypatch, folder, cut_short)
 
 
 def refuse_to_replace(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
@@ -197,31 +220,56 @@ def remove_write_permission(path: Path) -> None:
 
 
 @contextmanager
-def no_write_permission_in_new_folders(probe: Path) -> Generator[None]:
-    before = os.umask(0o200)
+def umask(mask: int) -> Generator[None]:
+    if sys.platform == "win32" and mask & 0o200:
+        pytest.skip("Windows cannot replace a file that has no write permission")
+    before = os.umask(mask)
     try:
-        probe.mkdir()
-        _skip_if_writable(probe)
         yield
     finally:
         os.umask(before)
 
 
-def overlap_the_next_save_under_reports(
-    monkeypatch: pytest.MonkeyPatch, other_run: Callable[[], None],
-) -> None:
-    write_text = Path.write_text
+@contextmanager
+def no_write_permission_in_new_folders(probe: Path) -> Generator[None]:
+    with umask(0o200):
+        probe.mkdir()
+        _skip_if_writable(probe)
+        yield
 
-    def write_then_let_the_other_run(
-        self: Path, data: str, encoding: str, newline: str | None = None,
-    ) -> int:
-        written = write_text(self, data, encoding=encoding, newline=newline)
-        if "reports" in self.parts and data:
-            monkeypatch.setattr(Path, "write_text", write_text)
+
+def hide_attributes_of_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hidden(_self: Path) -> bool:
+        return False
+
+    monkeypatch.setattr(Path, "is_dir", hidden)
+
+
+def folder_that_puts_a_file_at_the_path_limit(base: Path, file: Path) -> Path:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no os.pathconf that tells the limit")
+    longest = os.pathconf(base, "PC_PATH_MAX") - 1
+    folder = base
+    while (left := longest - len(os.fsencode(folder / file))) > LONG_NAME:
+        folder /= "d" * (LONG_NAME // 2)
+    return folder / ("d" * (left - 1))
+
+
+def overlap_the_next_save(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, *other_runs: Callable[[], None],
+) -> None:
+    waiting = list(other_runs)
+
+    def write_then_let_the_other_run(write: Callable[[str], int], text: str) -> int:
+        written = write(text)
+        if len(text) > ROOM_FOR_THE_CHECK and waiting:
+            other_run, *later_runs = waiting
+            waiting.clear()
             other_run()
+            waiting.extend(later_runs)
         return written
 
-    monkeypatch.setattr(Path, "write_text", write_then_let_the_other_run)
+    _change_writes(monkeypatch, folder, write_then_let_the_other_run)
 
 
 @pytest.fixture

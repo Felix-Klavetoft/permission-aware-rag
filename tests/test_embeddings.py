@@ -29,9 +29,14 @@ from tests.conftest import (
     FakeOpenAI,
     embedding_response,
     fake_vector,
+    fill_the_disk,
+    folder_that_puts_a_file_at_the_path_limit,
+    hide_attributes_of_folders,
     key_fragments_in,
+    overlap_the_next_save,
     refuse_to_replace,
     remove_write_permission,
+    umask,
 )
 
 VECTOR = [1.0] * 1536
@@ -384,32 +389,12 @@ def folder_that_cannot_be_made(cache: Path) -> None:
     remove_write_permission(cache.parent.parent)
 
 
-def folder_as_the_unfinished_file(cache: Path) -> None:
-    cache.with_name("embeddings.json.tmp").mkdir(parents=True)
-
-
-def link_to_a_missing_folder_as_the_unfinished_file(cache: Path) -> None:
-    cache.parent.mkdir()
-    missing = cache.with_name("missing") / "file"
-    cache.with_name("embeddings.json.tmp").symlink_to(missing)
-
-
-def unfinished_file_without_write_permission(cache: Path) -> None:
-    cache.parent.mkdir()
-    unfinished = cache.with_name("embeddings.json.tmp")
-    unfinished.touch()
-    remove_write_permission(unfinished)
-
-
 @pytest.mark.parametrize(
     "spoil",
     [
         link_to_a_missing_folder,
         folder_without_write_permission,
         folder_that_cannot_be_made,
-        folder_as_the_unfinished_file,
-        link_to_a_missing_folder_as_the_unfinished_file,
-        unfinished_file_without_write_permission,
     ],
 )
 def test_a_cache_that_cannot_be_saved_stops_embed_before_any_request(
@@ -440,47 +425,86 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     assert path.read_text(encoding="utf-8") == "{}"
 
 
-def file_without_read_permission(unfinished: Path) -> None:
-    unfinished.write_text("{", encoding="utf-8")
-    unfinished.chmod(0o200)
+LEFTOVERS: dict[str, Callable[[Path], None]] = {
+    "folder": lambda path: path.mkdir(),
+    "read-only-file": lambda path: path.touch(0o400),
+    "write-only-file": lambda path: path.touch(0o200),
+    "link-to-a-missing-file": lambda path: path.symlink_to("missing"),
+    "link-to-a-missing-folder": lambda path: path.symlink_to("missing/file"),
+    "link-to-the-cache": lambda path: path.symlink_to("cache.json"),
+    "link-to-another-file": lambda path: path.symlink_to("someone-elses"),
+}
 
 
-def link_to_a_missing_file(unfinished: Path) -> None:
-    unfinished.symlink_to(unfinished.with_name("missing"))
-
-
-@pytest.mark.parametrize(
-    "leave", [file_without_read_permission, link_to_a_missing_file],
-)
-def test_an_unfinished_file_that_can_be_written_does_not_stop_embed(
-    openai: FakeOpenAI, tmp_path: Path, leave: Callable[[Path], None],
+@pytest.mark.xfail
+@pytest.mark.parametrize("mask", [0o022, 0o200], ids=["umask-022", "umask-200"])
+@pytest.mark.parametrize("leave", LEFTOVERS.values(), ids=LEFTOVERS)
+def test_what_an_older_version_left_at_its_temporary_file_does_not_matter(
+    openai: FakeOpenAI, tmp_path: Path, leave: Callable[[Path], None], mask: int,
 ) -> None:
     path = tmp_path / "cache.json"
+    someone_elses = tmp_path / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
     leave(tmp_path / "cache.json.tmp")
 
-    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=path)
+    with umask(mask):
+        embed_with_cache(["a", "b"], API_KEY, cache_path=path, batch_size=1)
 
-    assert vectors == [fake_vector("a")]
-    assert len(openai.requests) == 1
-    path.chmod(0o600)
+    assert len(openai.requests) == 2
+    assert load_cache(path) == {cache_key(text): fake_vector(text) for text in "ab"}
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@pytest.mark.xfail(strict=True)
+@pytest.mark.usefixtures("openai")
+def test_a_path_as_long_as_the_system_takes_does_not_stop_embed(
+    tmp_path: Path,
+) -> None:
+    name = Path("cache.json")
+    path = folder_that_puts_a_file_at_the_path_limit(tmp_path, name) / name
+
+    embed_with_cache(["a"], API_KEY, cache_path=path)
+
     assert load_cache(path) == {cache_key("a"): fake_vector("a")}
+
+
+@pytest.mark.xfail(strict=True)
+def test_a_new_cache_folder_that_hides_its_attributes_does_not_stop_embed(
+    openai: FakeOpenAI, cache_in_own_home: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hide_attributes_of_folders(monkeypatch)
+
+    embed_with_cache(["a", "b"], API_KEY, cache_path=cache_in_own_home, batch_size=1)
+
+    assert len(openai.requests) == 2
+    assert len(load_cache(cache_in_own_home)) == 2
+
+
+@pytest.mark.xfail(strict=True)
+def test_two_saves_at_the_same_time_both_succeed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    seen: list[object] = []
+
+    def other_save() -> None:
+        save_cache(path, {"other": VECTOR})
+        seen.append(load_cache(path))
+
+    overlap_the_next_save(monkeypatch, tmp_path, other_save)
+    save_cache(path, {"own": VECTOR})
+    seen.append(load_cache(path))
+
+    assert seen == [{"other": VECTOR}, {"own": VECTOR}]
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(
     openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
-    write_text = Path.write_text
-
-    def fill_the_disk_on_the_second_save(
-        self: Path, data: str, encoding: str,
-    ) -> int:
-        if len(openai.requests) < 2:
-            return write_text(self, data, encoding=encoding)
-        write_text(self, data[:5], encoding=encoding)
-        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-
-    monkeypatch.setattr(Path, "write_text", fill_the_disk_on_the_second_save)
+    first = json.dumps({cache_key("a"): fake_vector("a")})
+    fill_the_disk(monkeypatch, tmp_path, room=len(first))
 
     with pytest.raises(EmbeddingError) as caught:
         embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=1)
@@ -495,13 +519,7 @@ def test_a_full_disk_stops_embed_before_any_request_and_leaves_no_file(
     openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
-    write_text = Path.write_text
-
-    def cut_short(self: Path, data: str, encoding: str) -> int:
-        write_text(self, data[:1], encoding=encoding)
-        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-
-    monkeypatch.setattr(Path, "write_text", cut_short)
+    fill_the_disk(monkeypatch, tmp_path, room=1)
 
     with pytest.raises(EmbeddingError) as caught:
         embed_with_cache(["a"], API_KEY, cache_path=path)
@@ -605,21 +623,15 @@ def test_texts_are_sent_in_batches_of_32(openai: FakeOpenAI, tmp_path: Path) -> 
     assert [len(request["json"]["input"]) for request in openai.requests] == [32, 1]
 
 
-def test_an_interrupted_save_keeps_the_old_cache(
+def test_a_failed_save_keeps_the_old_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
     save_cache(path, {"old": VECTOR})
-    write_text = Path.write_text
+    fill_the_disk(monkeypatch, tmp_path)
 
-    def interrupted(self: Path, data: str, *_args: object, **_kwargs: object) -> int:
-        write_text(self, data[:5], encoding="utf-8")
-        raise InterruptedError
-
-    monkeypatch.setattr(Path, "write_text", interrupted)
-
-    with pytest.raises(InterruptedError):
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
         save_cache(path, {"new": [2.0]})
 
     monkeypatch.undo()

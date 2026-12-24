@@ -21,10 +21,12 @@ from tests.conftest import (
     ROOT,
     answered,
     excerpts_text,
-    fill_the_disk_under_reports,
+    fill_the_disk,
+    folder_that_puts_a_file_at_the_path_limit,
+    hide_attributes_of_folders,
     key_fragments_in,
     no_write_permission_in_new_folders,
-    overlap_the_next_save_under_reports,
+    overlap_the_next_save,
     quote_the_first_chunk,
     refuse_to_replace,
     remove_write_permission,
@@ -279,7 +281,7 @@ def test_a_failed_write_leaves_only_the_last_measurement(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    fill_the_disk_under_reports(monkeypatch)
+    fill_the_disk(monkeypatch, eval_app.saved.parent)
 
     result = eval_app.run(USERS, CASES, *options)
 
@@ -297,10 +299,10 @@ def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
     others: list[Run] = []
 
     def other_run() -> None:
-        fill_the_disk_under_reports(monkeypatch)
+        fill_the_disk(monkeypatch, eval_app.saved.parent)
         others.append(eval_app.run(USERS, CASES))
 
-    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    overlap_the_next_save(monkeypatch, eval_app.saved.parent, other_run)
     result = eval_app.run(USERS, CASES)
 
     assert result.code == 0
@@ -381,14 +383,15 @@ def test_what_the_other_mode_saves_before_the_replacement_is_kept(
     ]
     eval_app.saved.write_text(LAST_SAVED, encoding="utf-8")
 
+    def first_other_run() -> None:
+        eval_app.run(USERS, CASES[:2], *other_options)
+
     def second_other_run() -> None:
         eval_app.run(USERS, CASES, *other_options)
 
-    def first_other_run() -> None:
-        eval_app.run(USERS, CASES[:2], *other_options)
-        overlap_the_next_save_under_reports(monkeypatch, second_other_run)
-
-    overlap_the_next_save_under_reports(monkeypatch, first_other_run)
+    overlap_the_next_save(
+        monkeypatch, eval_app.saved.parent, first_other_run, second_other_run,
+    )
     result = eval_app.run(USERS, CASES, *options)
 
     assert (result.code, openai.responses) == (0, [])
@@ -527,6 +530,44 @@ def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
 
     assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
     assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@pytest.mark.xfail(strict=True)
+@in_both_modes
+def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    shutil.rmtree(eval_app.saved.parent)
+    hide_attributes_of_folders(monkeypatch)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+
+
+@pytest.mark.xfail(strict=True)
+@in_both_modes
+def test_a_path_as_long_as_the_system_takes_does_not_stop_eval(
+    openai: FakeOpenAI, eval_app: EvalApp, tmp_path: Path, options: list[str],
+) -> None:
+    folder = folder_that_puts_a_file_at_the_path_limit(
+        tmp_path, Path(".cache") / "embeddings.json",
+    )
+    shutil.copytree(eval_app.folder, folder)
+    deep_app = EvalApp(folder, folder / "reports" / "eval.md", eval_app.run_script)
+    deep_app.write_cache()
+    openai.responses.append(question_vectors())
+
+    result = deep_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert section_in(result.out) in deep_app.saved.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

@@ -23,12 +23,12 @@ from tests.conftest import (
     DotenvKey,
     FakeOpenAI,
     ScriptRunner,
-    fill_the_disk_under_reports,
+    fill_the_disk,
     key_fragments_in,
     load_data,
     load_eval_data,
     no_sleep,
-    overlap_the_next_save_under_reports,
+    overlap_the_next_save,
     remove_write_permission,
 )
 
@@ -195,7 +195,7 @@ def test_a_failed_write_leaves_only_the_last_report(
     saved = repository / "reports" / "report.md"
     saved.parent.mkdir()
     saved.write_text("förra rapporten", encoding="utf-8")
-    fill_the_disk_under_reports(monkeypatch)
+    fill_the_disk(monkeypatch, saved.parent)
 
     result = run_script(*MAIN)
 
@@ -269,7 +269,7 @@ def test_two_reports_at_the_same_time_both_succeed(
     def other_run() -> None:
         codes.append(run_script(*MAIN).code)
 
-    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    overlap_the_next_save(monkeypatch, saved.parent, other_run)
     codes.append(run_script(*MAIN).code)
 
     assert codes == [0, 0]
