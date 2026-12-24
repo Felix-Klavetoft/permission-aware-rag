@@ -453,7 +453,7 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 - A cache file that is a link to itself used to be replaced by `embed`. Now it stops every command that reads the cache.
 - A single broken user now stops `search`, `semantic` and `eval`, as a broken document already did. Before, they could answer anyway, for example when the fault concerned a user other than the one asking.
 
-**Later:** since 2026-12-24 `embed` also stops before any request when the cache cannot be saved, see "`embed` and `eval` check that they can save before the paid calls" below.
+**Later:** since 2026-12-24 `embed` also stops before any request when it finds that the cache cannot be saved, see "`embed` and `eval` check that they can save before the paid calls" below.
 
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
 
@@ -583,16 +583,17 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 **Why:** a file that was missing counted as a file that could be saved. When `.cache` or `reports` links to a missing folder, reading the file gives the same error as a missing file. `embed` then paid for one batch, and `eval --answers` for every call, before the save gave a traceback. A folder without write permission did the same.
 
-**What the check does:** `check_replaceable` in `files.py` makes the folder, makes a temporary file in it and asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder. `embed` also opens `embeddings.json.tmp`, if an interrupted run left one, and `eval` also makes a temporary folder in `reports/`. The two save functions need the same things.
+**What the check does:** `check_save` in `files.py` runs the command's own save function under a spare name in the same folder and removes that file. Then it asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder. If there is an `embeddings.json.tmp`, for example after an interrupted `embed`, the check also opens it for writing.
 
-**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. The save then gives the same text and exit 1, but the calls before it are paid for. `embed` keeps the vectors that it had saved. `eval` has printed its shares.
+**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. It also misses an `embeddings.json.tmp` that can be written but not moved. The check only opens that file. On macOS, moving or making it can break the saves of another `embed` that runs at the same time. A trial is not the real save, so other unusual access lists can also give the two different answers. When the save fails after the check, it gives the same text and exit 1, but the calls before it are paid for. `embed` keeps the vectors that it had saved. `eval` has printed its shares.
 
 **The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
 
-**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing.
+**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing. If `embeddings.json.tmp` links to a missing file, the check makes that file, as the save does.
 
 **Alternatives:**
 - One function that saves both files. Rejected here, because an interrupted `embed` would then leave something else behind than it does today.
+- A check with steps of its own. Rejected, because its steps and those of the save gave different answers. With `umask 200` it let `eval` pay for every call, and it stopped `embed` at an `embeddings.json.tmp` with mode 200, which the save can write to.
 - `os.access`. Rejected, because it says no to a file with mode 400, and the save can replace such a file.
 - A real save of the old text before the requests. Rejected, because it replaces the file also in a run that then fails.
 
