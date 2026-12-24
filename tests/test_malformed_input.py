@@ -81,12 +81,6 @@ def app(
     (folder / CACHE).parent.chmod(0o700)
 
 
-@dataclass
-class MalformedInput:
-    put_into: Callable[[App], None]
-    known_crashes: set[str]
-
-
 def text_in(file: str, text: str) -> Callable[[App], None]:
     def put_into(app: App) -> None:
         (app.folder / file).write_text(text, encoding="utf-8")
@@ -115,106 +109,57 @@ def a_key_outside_ascii(app: App) -> None:
 
 
 INPUTS = {
-    "an-empty-object": MalformedInput(documents({}), set()),
-    "null-allowed-groups": MalformedInput(
-        documents(
-            DATA
-            | {"documents": [d | {"allowed_groups": None} for d in DATA["documents"]]},
-        ),
-        set(),
+    "an-empty-object": documents({}),
+    "null-allowed-groups": documents(
+        DATA | {"documents": [d | {"allowed_groups": None} for d in DATA["documents"]]},
     ),
-    "a-folder-as-cache": MalformedInput(a_folder_as_cache, set()),
-    "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, set()),
-    "no-documents": MalformedInput(
-        documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
-        set(),
+    "a-folder-as-cache": a_folder_as_cache,
+    "a-key-outside-ascii": a_key_outside_ascii,
+    "no-documents": documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
+    "no-users": documents({key: DATA[key] for key in DATA.keys() - {"users"}}),
+    "null-groups": documents(
+        DATA | {"users": [u | {"groups": None} for u in DATA["users"]]},
     ),
-    "no-users": MalformedInput(
-        documents({key: DATA[key] for key in DATA.keys() - {"users"}}),
-        set(),
+    "users-as-an-object": documents(DATA | {"users": {"per.vall": ["it"]}}),
+    "a-list-at-the-top": documents([DATA]),
+    "nested-lists-as-cache": text_in(CACHE, NESTED_LISTS),
+    "nested-lists-as-documents": text_in(DOCUMENTS, NESTED_LISTS),
+    "a-long-number-as-documents": text_in(DOCUMENTS, LONG_NUMBER),
+    "many-lines-as-id-and-null-allowed-groups": documents(
+        DATA
+        | {
+            "documents": [
+                d | {"id": MANY_LINES, "allowed_groups": None}
+                for d in DATA["documents"]
+            ],
+        },
     ),
-    "null-groups": MalformedInput(
-        documents(DATA | {"users": [u | {"groups": None} for u in DATA["users"]]}),
-        set(),
+    "many-lines-as-username-and-null-groups": documents(
+        DATA
+        | {
+            "users": [
+                u | {"username": MANY_LINES, "groups": None} for u in DATA["users"]
+            ],
+        },
     ),
-    "users-as-an-object": MalformedInput(
-        documents(DATA | {"users": {"per.vall": ["it"]}}), set(),
-    ),
-    "a-list-at-the-top": MalformedInput(documents([DATA]), set()),
-    "nested-lists-as-cache": MalformedInput(
-        text_in(CACHE, NESTED_LISTS), set(),
-    ),
-    "nested-lists-as-documents": MalformedInput(
-        text_in(DOCUMENTS, NESTED_LISTS), set(),
-    ),
-    "a-long-number-as-documents": MalformedInput(
-        text_in(DOCUMENTS, LONG_NUMBER), set(),
-    ),
-    "many-lines-as-id-and-null-allowed-groups": MalformedInput(
-        documents(
-            DATA
-            | {
-                "documents": [
-                    d | {"id": MANY_LINES, "allowed_groups": None}
-                    for d in DATA["documents"]
+    "many-lines-as-case-id-and-document-id": text_in(
+        QUESTIONS,
+        json.dumps(
+            {
+                "cases": [
+                    case | {"case_id": MANY_LINES, "document_id": MANY_LINES}
+                    for case in load_eval_data()["cases"]
                 ],
             },
         ),
-        set(),
-    ),
-    "many-lines-as-username-and-null-groups": MalformedInput(
-        documents(
-            DATA
-            | {
-                "users": [
-                    u | {"username": MANY_LINES, "groups": None} for u in DATA["users"]
-                ],
-            },
-        ),
-        set(),
-    ),
-    "many-lines-as-case-id-and-document-id": MalformedInput(
-        text_in(
-            QUESTIONS,
-            json.dumps(
-                {
-                    "cases": [
-                        case | {"case_id": MANY_LINES, "document_id": MANY_LINES}
-                        for case in load_eval_data()["cases"]
-                    ],
-                },
-            ),
-        ),
-        set(),
     ),
 }
 
 
-@pytest.mark.parametrize(
-    ("name", "command"),
-    [
-        pytest.param(
-            name,
-            command,
-            marks=pytest.mark.xfail(
-                command in malformed.known_crashes,
-                reason="known crash",
-                raises=(
-                    AttributeError,
-                    KeyError,
-                    RecursionError,
-                    TypeError,
-                    ValueError,
-                ),
-                strict=True,
-            ),
-        )
-        for name, malformed in INPUTS.items()
-        for command in sorted(COMMANDS)
-    ],
-)
+@pytest.mark.parametrize("command", sorted(COMMANDS))
+@pytest.mark.parametrize("name", INPUTS)
 def test_malformed_input_gives_no_traceback(app: App, name: str, command: str) -> None:
-    INPUTS[name].put_into(app)
+    INPUTS[name](app)
 
     result = app.run(command)
 

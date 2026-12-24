@@ -459,7 +459,7 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
 
-**Later:** since 2026-12-24 those crashes are fixed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
+**Later:** since 2026-12-24 those crashes are fixed and the list of known faults is removed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
 
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
 
