@@ -585,7 +585,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 **What the check does:** `check_replaceable` in `files.py` makes the folder, makes a temporary file in it and asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder. `embed` also opens `embeddings.json.tmp`, if an interrupted run left one, and `eval` also makes a temporary folder in `reports/`. The two save functions need the same things.
 
-**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. `embed` then gives a traceback, as before. `eval` has printed its shares and gives the short error, see "The reports are saved in the repository" below.
+**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. The save then gives the same text and exit 1, but the calls before it are paid for. `embed` keeps the vectors that it had saved. `eval` has printed its shares.
 
 **The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
 
@@ -604,7 +604,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 **Why:** the path was relative to the working directory. A run from another folder that has a `reports/report.md` or a `reports/eval.md` of its own replaced the first and changed the second, with exit 0 and no message.
 
-**A failed save gives a short error:** if the report cannot be saved, it is still printed on stdout. Then `Filen 'reports/report.md' kunde inte skrivas.` goes to stderr and the exit code is 1. Before, it gave a traceback. The report sends nothing, so it needs no check in advance. `eval` gives the same text for `reports/eval.md` when the save fails after its check, for example when the disk gets full during the run.
+**A failed save gives a short error:** if the report cannot be saved, it is still printed on stdout. Then `Filen 'reports/report.md' kunde inte skrivas.` goes to stderr and the exit code is 1. Before, it gave a traceback. The report sends nothing, so it needs no check in advance. `eval` gives the same text for `reports/eval.md`.
 
 **Behavior change:** a run from another folder no longer makes a `reports/` there. The place cannot be chosen.
 

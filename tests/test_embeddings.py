@@ -1,6 +1,8 @@
+import errno
 import hashlib
 import json
 import math
+import os
 import tempfile
 from pathlib import Path
 lazy from collections.abc import Callable, Iterator, Sequence
@@ -364,6 +366,31 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     assert openai.requests == []
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_text(encoding="utf-8") == "{}"
+
+
+def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    write_text = Path.write_text
+
+    def fill_the_disk_on_the_second_save(
+        self: Path, data: str, encoding: str,
+    ) -> int:
+        if len(openai.requests) < 2:
+            return write_text(self, data, encoding=encoding)
+        write_text(self, data[:5], encoding=encoding)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(Path, "write_text", fill_the_disk_on_the_second_save)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=1)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert len(openai.requests) == 2
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved == {cache_key("a"): fake_vector("a")}
 
 
 def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(

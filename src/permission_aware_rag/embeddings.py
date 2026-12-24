@@ -4,9 +4,9 @@ import math
 import re
 import sys
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from typing import Annotated, cast
-lazy from collections.abc import Sequence
+lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
 
 import httpx
@@ -195,14 +195,20 @@ def _unfinished(path: Path) -> Path:
     return path.with_name(path.name + ".tmp")
 
 
-def check_cache_can_be_saved(path: Path) -> None:
+@contextmanager
+def _saving(path: Path) -> Generator[None]:
     try:
-        check_replaceable(path)
-        with suppress(FileNotFoundError), _unfinished(path).open("r+b"):
-            pass
+        yield
     except OSError as error:
         msg = f"cachen '{path}' kunde inte skrivas"
         raise EmbeddingError(msg) from error
+
+
+def check_cache_can_be_saved(path: Path) -> None:
+    with _saving(path):
+        check_replaceable(path)
+        with suppress(FileNotFoundError), _unfinished(path).open("r+b"):
+            pass
 
 
 def save_cache(path: Path, cache: Cache) -> None:
@@ -238,7 +244,8 @@ def embed_with_cache(
         )
         cache.update(zip(batch_keys, vectors, strict=True))
         tokens += batch_tokens
-        save_cache(cache_path, cache)
+        with _saving(cache_path):
+            save_cache(cache_path, cache)
 
     stats = {
         "hits": len(texts) - len(missing_keys),
