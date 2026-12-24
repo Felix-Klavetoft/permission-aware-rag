@@ -68,7 +68,7 @@ mutants=(
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "semantic-cache-in-working-directory|$M|groups, load_cache(CACHE_PATH))|groups, load_cache(Path(\".cache/embeddings.json\")))"
     "eval-cache-in-working-directory|$M|cache = load_cache(CACHE_PATH)|cache = load_cache(Path(\".cache/embeddings.json\"))"
-    "temporary-cache-file-in-working-directory|$E|tmp_path = path.with_name(path.name + \".tmp\")|tmp_path = Path(path.name + \".tmp\")"
+    "temporary-cache-file-in-working-directory|$E|return path.with_name(path.name + \".tmp\")|return Path(path.name + \".tmp\")"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"

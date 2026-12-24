@@ -328,7 +328,6 @@ def unfinished_file_without_write_permission(cache: Path) -> None:
     take_write_permission(unfinished)
 
 
-@pytest.mark.xfail(reason="no check yet", raises=OSError, strict=True)
 @pytest.mark.parametrize(
     "spoil",
     [
@@ -351,12 +350,11 @@ def test_a_cache_that_cannot_be_saved_stops_embed_before_any_request(
     assert openai.requests == []
 
 
-@pytest.mark.xfail(reason="no check yet", raises=PermissionError, strict=True)
 def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
-    save_cache(path, {"k": VECTOR})
+    path.write_text("{}", encoding="utf-8")
     refuse_to_replace(monkeypatch, path)
 
     with pytest.raises(EmbeddingError) as caught:
@@ -365,7 +363,7 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
     assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
     assert openai.requests == []
     assert list(tmp_path.iterdir()) == [path]
-    assert load_cache(path) == {"k": VECTOR}
+    assert path.read_text(encoding="utf-8") == "{}"
 
 
 def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(

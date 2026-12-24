@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
+from permission_aware_rag.files import check_replaceable
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -190,9 +191,23 @@ def load_cache(path: Path) -> Cache:
     return cache
 
 
+def _unfinished(path: Path) -> Path:
+    return path.with_name(path.name + ".tmp")
+
+
+def check_cache_can_be_saved(path: Path) -> None:
+    try:
+        check_replaceable(path)
+        with suppress(FileNotFoundError), _unfinished(path).open("r+b"):
+            pass
+    except OSError as error:
+        msg = f"cachen '{path}' kunde inte skrivas"
+        raise EmbeddingError(msg) from error
+
+
 def save_cache(path: Path, cache: Cache) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(path.name + ".tmp")
+    tmp_path = _unfinished(path)
     tmp_path.write_text(json.dumps(cache), encoding="utf-8")
     tmp_path.replace(path)
 
@@ -213,6 +228,8 @@ def embed_with_cache(
             missing[key] = text
 
     missing_keys = list(missing)
+    if missing_keys:
+        check_cache_can_be_saved(cache_path)
     tokens = 0
     for start in range(0, len(missing_keys), batch_size):
         batch_keys = missing_keys[start : start + batch_size]

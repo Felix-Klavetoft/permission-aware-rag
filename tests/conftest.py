@@ -216,6 +216,7 @@ def openai(
     monkeypatch.setattr(httpx, "post", fake.post)
     monkeypatch.setattr("time.sleep", no_sleep)
     real_load = embeddings.load_cache
+    real_check = embeddings.check_cache_can_be_saved
     real_save = embeddings.save_cache
 
     def redirected(path: Path) -> Path:
@@ -224,10 +225,14 @@ def openai(
     def load(path: Path) -> dict[str, list[float]]:
         return real_load(redirected(path))
 
+    def check(path: Path) -> None:
+        real_check(redirected(path))
+
     def save(path: Path, cache: dict[str, list[float]]) -> None:
         real_save(redirected(path), cache)
 
     monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "check_cache_can_be_saved", check)
     monkeypatch.setattr(embeddings, "save_cache", save)
     monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     monkeypatch.setattr(check_leaks, "CACHE_PATH", cache_file)

@@ -925,6 +925,7 @@ def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
         stored.update(cache)
 
     monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "check_cache_can_be_saved", paths.append)
     monkeypatch.setattr(embeddings, "save_cache", save)
     monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     return paths

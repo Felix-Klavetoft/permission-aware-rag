@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import suppress
 from dataclasses import dataclass
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
@@ -76,7 +77,8 @@ def app(
     app.run("embed")
     openai.requests.clear()
     yield app
-    (folder / CACHE).parent.chmod(0o700)
+    with suppress(FileNotFoundError):
+        (folder / CACHE).parent.chmod(0o700)
 
 
 @dataclass
@@ -107,6 +109,12 @@ def a_cache_in_a_folder_without_permission(app: App) -> None:
         pytest.skip("this user reads in a folder with mode 000, as root and Windows do")
 
 
+def a_link_to_a_missing_folder_as_cache_folder(app: App) -> None:
+    cache_folder = (app.folder / CACHE).parent
+    shutil.rmtree(cache_folder)
+    cache_folder.symlink_to(app.folder / "missing", target_is_directory=True)
+
+
 def a_key_outside_ascii(app: App) -> None:
     app.monkeypatch.setattr(httpx, "post", REAL_HTTPX_POST)
     app.monkeypatch.setenv("OPENAI_API_KEY", "sk-ö")
@@ -122,6 +130,9 @@ INPUTS = {
         {"report", LEAK_CHECK},
     ),
     "a-folder-as-cache": MalformedInput(a_folder_as_cache, set()),
+    "a-link-to-a-missing-folder-as-cache-folder": MalformedInput(
+        a_link_to_a_missing_folder_as_cache_folder, set(),
+    ),
     "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, set()),
     "no-documents": MalformedInput(
         documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
