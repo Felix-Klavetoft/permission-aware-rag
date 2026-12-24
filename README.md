@@ -43,7 +43,7 @@ The filter is `visible_chunks` in [`retrieval.py`](src/permission_aware_rag/retr
 `search`, `semantic`, and `ask` do not print the title or the text of a hidden document. A user can still tell that hidden documents exist:
 
 - **The IDs have gaps.** The numbers in `DOC-001` and `DOC-003`, and the `p` part of a chunk ID, skip the hidden documents. `search --user ny.anstalld --query NV-` gives 13 hits, and the highest position is 29. Positions count from 0, so 17 of those 30 documents are hidden.
-- **An error can name a hidden document.** If a document in the data file is malformed, the command stops with its position and, if it has one, its ID, also when the user may not see it. The message is meant for the person who runs the demo.
+- **An error can name a hidden document.** If a document in the data file is malformed, the command stops with its position and, if the ID is valid, its ID, also when the user may not see it. The message is meant for the person who runs the demo.
 
 ## Install
 
@@ -175,7 +175,7 @@ A leak is a chunk ID or a marker of a hidden document in Claude's answer. Each d
 
 Both commands exit with 0 only when every check passes.
 
-`check_leaks.py` tests the functions in the package and does not run `main.py`. It does not notice a fault in `main.py` itself. It also does not notice a filter that runs after the ranking, which gives fewer hits but no hidden text. [`tests/test_retrieval.py`](tests/test_retrieval.py), [`tests/test_ask_command.py`](tests/test_ask_command.py), and [`tests/test_cli.py`](tests/test_cli.py) test for those faults.
+`check_leaks.py` tests the functions in the package and does not run `main.py`. It does not notice a fault in `main.py` itself. The first command also does not notice a filter that runs after the ranking, which gives fewer hits but no hidden text. [`tests/test_retrieval.py`](tests/test_retrieval.py), [`tests/test_ask_command.py`](tests/test_ask_command.py), and [`tests/test_cli.py`](tests/test_cli.py) test for those faults.
 
 ## Measured results
 
