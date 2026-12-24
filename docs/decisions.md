@@ -1,3 +1,9 @@
+# Decisions
+
+The design choices behind permission-aware-rag, oldest first. Each entry says what was decided, why, and what was rejected. An entry describes the program on its date. When a later change makes it outdated, a line that starts with "Later" or "Move" says so.
+
+The program prints Swedish, so messages and file contents are quoted in Swedish.
+
 ## 2026-11-30: Missing classification
 
 **Decision:** A missing classification counts as `"saknas"`. Both an empty string (`""`) and `None` are treated as a missing value, not as an unknown classification.
@@ -6,7 +12,7 @@
 
 **Alternative:** Skip the document. Rejected, because faulty records would then be hidden.
 
-## 2026-12-01: Find_shared_with
+## 2026-12-01: Restricted documents shared with the external auditor
 
 **Decision:** Rule 2 flags Restricted documents that are shared with `extern-revisor`. DOC-007 is not flagged by rule 2, because it is classified as Confidential, even though it is shared with `extern-revisor`.
 

@@ -177,6 +177,20 @@ Both commands exit with 0 only when every check passes.
 
 `check_leaks.py` tests the functions in the package and does not run `main.py`. It does not notice a fault in `main.py` itself. The first command also does not notice a filter that runs after the ranking, which gives fewer hits but no hidden text. [`tests/test_retrieval.py`](tests/test_retrieval.py), [`tests/test_ask_command.py`](tests/test_ask_command.py), and [`tests/test_cli.py`](tests/test_cli.py) test for those faults.
 
+### Run the commands without API keys
+
+Two scripts stand in for the APIs, so you can try `embed`, `semantic`, `ask`, `eval`, and `check_leaks.py` without keys and without cost. Start the command through them, in a shell of its own:
+
+```bash
+export OPENAI_API_KEY=made-up ANTHROPIC_API_KEY=made-up REQUESTS_FILE=/tmp/requests.txt
+uv run python scripts/openai_stub.py main.py data/documents.json embed
+uv run python scripts/openai_stub.py scripts/anthropic_stub.py main.py data/documents.json ask --user per.vall --query budget
+```
+
+The vectors come from a hash of the text, so the ranking means nothing. The answer is the first line of each chunk. `REQUESTS_FILE` gets one line per request that would have been sent. `eval` replaces the measurements in `reports/eval.md`, so restore that file afterwards with `git restore reports/eval.md`.
+
+The made-up vectors are saved in the same `.cache/embeddings.json` as real ones. Run `embed` again when you change between the stubs and the real API.
+
 ## Measured results
 
 The 30 questions asked as 7 users give 210 cases. Each question is about one document. In 103 cases the user may see that document, and in 107 they may not. The model for the vectors is `text-embedding-3-small`, and the model for the answers is `claude-haiku-5-5`.
@@ -216,8 +230,29 @@ The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks
 - Sign-in. Anyone who can run the program can choose any user.
 - A check that the access lists are right. The program follows them, and the report points out the ones that look wrong.
 - A connection to a real source, such as SharePoint. The documents are in one JSON file.
+- A web interface, a chat with several turns, and answers that stream.
+- A vector database. The vectors are in one JSON file, and plain Python compares them.
+- A cache for questions or answers. A question is the user's own text, and no access list protects it.
 
 [`docs/decisions.md`](docs/decisions.md) has the reasons for the design choices.
+
+## Development
+
+GitHub Actions runs these checks on Linux and Windows:
+
+```bash
+uv run ruff check
+uv run pyright
+uv run lint-imports
+uv run pytest
+```
+
+`lint-imports` checks the order of the layers in the package. The tests never call OpenAI or Claude, and [`tests/no_network.py`](tests/no_network.py) stops a test that tries to reach another machine. `uvx pre-commit install` adds a hook that looks for secrets before each commit.
+
+Two scripts help with larger changes. Both need bash and work on commits, not on files that you have not committed:
+
+- `bash scripts/equivalence.sh <base> <head>` runs the same commands at two commits, with a stub for OpenAI, and shows every difference in what they print and write.
+- `bash scripts/lock_mutants.sh HEAD` puts one fault at a time into the code and fails if the tests let one through. It covers the API keys, the place of the cache and the reports, the exit codes, and wrong input that must stop before a paid call. It runs the tests once per fault, so it takes a long time.
 
 ## License
 
