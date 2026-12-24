@@ -6,6 +6,7 @@ import os
 import tempfile
 from itertools import count
 from pathlib import Path
+from urllib.request import getproxies_environment
 lazy from collections.abc import Callable, Iterator, Sequence
 
 import httpx
@@ -283,6 +284,10 @@ def settings_of_the_caller() -> Iterator[None]:
         caller.setenv("NO_PROXY", "*")
         caller.setenv("https_proxy", "http://proxy.example:8080")
         caller.setenv("SSL_CERT_FILE", "missing-for-the-caller.pem")
+        caller.setattr(
+            "httpx._utils.getproxies",
+            lambda: getproxies_environment() or {"https": "http://::1:8080"},
+        )
         yield
 
 
