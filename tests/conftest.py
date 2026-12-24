@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import runpy
+import shutil
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -318,11 +319,21 @@ def exit_status(code: object) -> int:
 
 
 @pytest.fixture
+def repository(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("repository")
+    (folder / "data").mkdir()
+    shutil.copy(ROOT / "main.py", folder)
+    shutil.copy(EVAL_FILE, folder / "data")
+    return folder
+
+
+@pytest.fixture
 def run_script(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
+    repository: Path,
 ) -> ScriptRunner:
     caplog.set_level(logging.DEBUG)
     monkeypatch.chdir(tmp_path)
@@ -331,8 +342,9 @@ def run_script(
         monkeypatch.setattr("sys.argv", [script, *arguments])
         caplog.clear()
         code = 0
+        folder = repository if script == "main.py" else ROOT
         try:
-            runpy.run_path(str(ROOT / script), run_name="__main__")
+            runpy.run_path(str(folder / script), run_name="__main__")
         except SystemExit as error:
             code = exit_status(error.code)
         captured = capsys.readouterr()

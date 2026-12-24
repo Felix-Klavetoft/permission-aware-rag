@@ -59,7 +59,6 @@ UNUSABLE_VECTORS: dict[str, object] = {
     "all-zeros": [0.0] * FAKE_DIMENSIONS,
 }
 REJECTED_KEY = "status 401, kod dold"
-CACHE_FILE = ROOT / ".cache" / "embeddings.json"
 
 CLEAN_REPORT = """# Rapport
 
@@ -604,7 +603,9 @@ def test_missing_or_unknown_arguments_exit_with_two(
     assert "error: " in result.err
 
 
-def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -> None:
+def test_embed_reports_cache_use(
+    openai: FakeOpenAI, run_script: ScriptRunner, repository: Path,
+) -> None:
     first = run_script(*MAIN, "embed")
     second = run_script(*MAIN, "embed")
 
@@ -621,7 +622,8 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
         "Nya embeddings: 0",
         "Tokens: 0",
     ]
-    assert first.out.splitlines()[6] == f"Cache: {CACHE_FILE}"
+    cache = repository / ".cache" / "embeddings.json"
+    assert first.out.splitlines()[6] == f"Cache: {cache}"
     assert len(openai.requests) == 3
     for run in (first, second):
         assert key_fragments_in(run.shown) == []
@@ -936,13 +938,46 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     cache_paths: list[Path],
     run_script: ScriptRunner,
     tmp_path: Path,
+    repository: Path,
     command: list[str],
 ) -> None:
+    run_script(*EMBED)
+    embedded = set(cache_paths)
+    cache_paths.clear()
+
+    result = run_script(*command)
+
+    folder = ROOT if command == CHECK_LEAKS else repository
+    assert result.code == 0
+    assert embedded == {repository / ".cache" / "embeddings.json"}
+    assert set(cache_paths) == {folder / ".cache" / "embeddings.json"}
+    written = [tmp_path / "reports"] if command in (EVAL, EVAL_ANSWERS) else []
+    assert list(tmp_path.iterdir()) == written
+
+
+@pytest.mark.xfail(reason="reports/ follows the working directory", strict=True)
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [(MAIN, "report.md"), (EVAL, "eval.md"), (EVAL_ANSWERS, "eval.md")],
+    ids=["report", "eval", "eval-answers"],
+)
+def test_reports_are_saved_in_the_repository_whatever_the_working_directory(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    repository: Path,
+    command: list[str],
+    name: str,
+) -> None:
+    unrelated = tmp_path / "reports" / name
+    unrelated.parent.mkdir()
+    unrelated.write_text("en annan rapport", encoding="utf-8")
     run_script(*EMBED)
 
     result = run_script(*command)
 
-    assert result.code == 0
-    assert set(cache_paths) == {CACHE_FILE}
-    written = [tmp_path / "reports"] if command in (EVAL, EVAL_ANSWERS) else []
-    assert list(tmp_path.iterdir()) == written
+    assert (result.code, result.err) == (0, "")
+    assert unrelated.read_text(encoding="utf-8") == "en annan rapport"
+    assert list(unrelated.parent.iterdir()) == [unrelated]
+    saved = (repository / "reports" / name).read_text(encoding="utf-8")
+    assert saved + "\n" == result.out
