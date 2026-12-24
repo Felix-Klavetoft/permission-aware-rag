@@ -16,12 +16,14 @@ from tests.conftest import (
     NESTED_LISTS,
     ROOT,
     load_data,
+    load_eval_data,
 )
 lazy from tests.conftest import FakeOpenAI, Run, ScriptRunner
 
 pytestmark = pytest.mark.usefixtures("anthropic")
 
 DOCUMENTS = "data/documents.json"
+QUESTIONS = "data/eval.json"
 CACHE = ".cache/embeddings.json"
 LEAK_CHECK = "check_leaks.py"
 AS_A_USER = ["--user", "per.vall", "--query", "a"]
@@ -36,10 +38,10 @@ MAIN_ARGUMENTS = {
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
 READ_THE_CACHE = COMMANDS - {"report", "search"}
-CRASH_ON_USERS = {"report", LEAK_CHECK}
-CRASH_ON_THE_FILE = {LEAK_CHECK}
 
 DATA = load_data()
+MANY_LINES = "rad\n" * 1000
+MAX_ERROR_LENGTH = 400
 REAL_HTTPX_POST = httpx.post
 
 
@@ -113,40 +115,77 @@ def a_key_outside_ascii(app: App) -> None:
 
 
 INPUTS = {
-    "an-empty-object": MalformedInput(documents({}), {"report", LEAK_CHECK}),
+    "an-empty-object": MalformedInput(documents({}), set()),
     "null-allowed-groups": MalformedInput(
         documents(
             DATA
             | {"documents": [d | {"allowed_groups": None} for d in DATA["documents"]]},
         ),
-        {"report", LEAK_CHECK},
+        set(),
     ),
     "a-folder-as-cache": MalformedInput(a_folder_as_cache, set()),
     "a-key-outside-ascii": MalformedInput(a_key_outside_ascii, set()),
     "no-documents": MalformedInput(
         documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
-        {"report", LEAK_CHECK},
+        set(),
     ),
     "no-users": MalformedInput(
         documents({key: DATA[key] for key in DATA.keys() - {"users"}}),
-        CRASH_ON_USERS,
+        set(),
     ),
     "null-groups": MalformedInput(
         documents(DATA | {"users": [u | {"groups": None} for u in DATA["users"]]}),
-        CRASH_ON_USERS,
+        set(),
     ),
     "users-as-an-object": MalformedInput(
-        documents(DATA | {"users": {"per.vall": ["it"]}}), CRASH_ON_USERS,
+        documents(DATA | {"users": {"per.vall": ["it"]}}), set(),
     ),
-    "a-list-at-the-top": MalformedInput(documents([DATA]), CRASH_ON_THE_FILE),
+    "a-list-at-the-top": MalformedInput(documents([DATA]), set()),
     "nested-lists-as-cache": MalformedInput(
         text_in(CACHE, NESTED_LISTS), set(),
     ),
     "nested-lists-as-documents": MalformedInput(
-        text_in(DOCUMENTS, NESTED_LISTS), CRASH_ON_THE_FILE,
+        text_in(DOCUMENTS, NESTED_LISTS), set(),
     ),
     "a-long-number-as-documents": MalformedInput(
-        text_in(DOCUMENTS, LONG_NUMBER), CRASH_ON_THE_FILE,
+        text_in(DOCUMENTS, LONG_NUMBER), set(),
+    ),
+    "many-lines-as-id-and-null-allowed-groups": MalformedInput(
+        documents(
+            DATA
+            | {
+                "documents": [
+                    d | {"id": MANY_LINES, "allowed_groups": None}
+                    for d in DATA["documents"]
+                ],
+            },
+        ),
+        set(),
+    ),
+    "many-lines-as-username-and-null-groups": MalformedInput(
+        documents(
+            DATA
+            | {
+                "users": [
+                    u | {"username": MANY_LINES, "groups": None} for u in DATA["users"]
+                ],
+            },
+        ),
+        set(),
+    ),
+    "many-lines-as-case-id-and-document-id": MalformedInput(
+        text_in(
+            QUESTIONS,
+            json.dumps(
+                {
+                    "cases": [
+                        case | {"case_id": MANY_LINES, "document_id": MANY_LINES}
+                        for case in load_eval_data()["cases"]
+                    ],
+                },
+            ),
+        ),
+        set(),
     ),
 }
 
@@ -179,8 +218,9 @@ def test_malformed_input_gives_no_traceback(app: App, name: str, command: str) -
 
     result = app.run(command)
 
-    lines = (result.out + result.err).splitlines()
-    assert result.code == 0 or (result.code, len(lines)) == (1, 1)
+    shown = result.out + result.err
+    assert result.code == 0 or (result.code, len(shown.splitlines())) == (1, 1)
+    assert result.code == 0 or len(shown) <= MAX_ERROR_LENGTH
 
 
 @pytest.mark.parametrize("command", sorted(READ_THE_CACHE))

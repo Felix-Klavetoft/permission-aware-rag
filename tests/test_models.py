@@ -1,5 +1,6 @@
 import re
 from typing import Any
+lazy from collections.abc import Callable
 
 import pytest
 
@@ -236,6 +237,16 @@ def test_builds_eval_cases_in_order_for_two_documents_with_the_same_id() -> None
             "cases[0] (network-zones): fältet 'query' går inte att skriva som UTF-8",
         ),
         (
+            {"cases": [eval_record(query=" \n")]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'query' saknar text",
+        ),
+        (
+            {"cases": [eval_record(query="å" * 4097)]},
+            ValueError,
+            "cases[0] (network-zones): fältet 'query' är längre än 8192 byte",
+        ),
+        (
             {"cases": [eval_record(document_id="")]},
             ValueError,
             "cases[0] (network-zones): fältet 'document_id' saknas",
@@ -282,6 +293,14 @@ def test_builds_eval_cases_in_order_for_two_documents_with_the_same_id() -> None
             "cases[0] (network-zones): det finns inget dokument på position 3",
         ),
         (
+            {"cases": [eval_record(document_position=10**60)]},
+            ValueError,
+            (
+                "cases[0] (network-zones): "
+                f"det finns inget dokument på position 1{'0' * 59}..."
+            ),
+        ),
+        (
             {"cases": [eval_record(document_position=0)]},
             ValueError,
             (
@@ -298,3 +317,86 @@ def test_rejects_invalid_eval_cases(
 ) -> None:
     with pytest.raises(error, match=f"^{re.escape(message)}$"):
         load_eval_cases(data, documents_with_a_shared_id())
+
+
+def load_a_document(value: str) -> None:
+    load_documents({"documents": [record(id=value, text="")]})
+
+
+def load_a_user(value: str) -> None:
+    load_users({"users": [{"username": value, "groups": None}]})
+
+
+def load_a_case(value: str) -> None:
+    load_eval_cases({"cases": [eval_record(case_id=value, query="")]}, [])
+
+
+def load_a_case_twice(value: str) -> None:
+    cases = [eval_record(case_id=value)] * 2
+    load_eval_cases({"cases": cases}, documents_with_a_shared_id())
+
+
+def load_a_case_for_a_document_with_the_id(value: str) -> None:
+    documents = load_documents({"documents": [record(id=value)]})
+    load_eval_cases({"cases": [eval_record(document_position=0)]}, documents)
+
+
+def load_a_case_that_names_the_document(value: str) -> None:
+    case = eval_record(document_id=value)
+    load_eval_cases({"cases": [case]}, documents_with_a_shared_id())
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("Åsa \\ Öberg", "Åsa \\ Öberg"),
+        ("anna\nberg", "anna\\nberg"),
+        ("anna\u2028berg\x1b[2J", "anna\\u2028berg\\x1b[2J"),
+        ("anna\ud800berg", "anna\\ud800berg"),
+        ("å" * 60, "å" * 60),
+        ("å" * 61, "å" * 60 + "..."),
+        ("rad\n" * 1000, "rad\\n" * 12 + "..."),
+    ],
+    ids=[
+        "ordinary",
+        "a-line-break",
+        "a-line-separator-and-an-escape-code",
+        "not-utf-8",
+        "60-characters",
+        "61-characters",
+        "1000-lines",
+    ],
+)
+@pytest.mark.parametrize(
+    ("load", "message"),
+    [
+        (load_a_document, "documents[0] ({}): fältet 'text' saknas"),
+        (
+            load_a_user,
+            "users[0] ({}): fältet 'groups' måste vara en lista med strängar",
+        ),
+        (load_a_case, "cases[0] ({}): fältet 'query' saknas"),
+        (load_a_case_twice, "cases[1] ({}): fältet 'case_id' måste vara unikt"),
+        (
+            load_a_case_for_a_document_with_the_id,
+            (
+                "cases[0] (network-zones): "
+                "dokumentet på position 0 är {}, inte DOC-012"
+            ),
+        ),
+        (
+            load_a_case_that_names_the_document,
+            (
+                "cases[0] (network-zones): "
+                "dokumentet på position 1 är DOC-012, inte {}"
+            ),
+        ),
+    ],
+    ids=["id", "username", "case-id", "case-id-twice", "found-id", "document-id"],
+)
+def test_an_error_quotes_a_value_on_one_short_line(
+    load: Callable[[str], None], message: str, value: str, shown: str,
+) -> None:
+    expected = re.escape(message.format(shown))
+    with pytest.raises((TypeError, ValueError), match=f"^{expected}$"):
+        load(value)

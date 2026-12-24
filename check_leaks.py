@@ -9,7 +9,7 @@ from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Sequence
 
 from dotenv import load_dotenv
 
@@ -24,10 +24,11 @@ from permission_aware_rag.answer import (
 from permission_aware_rag.chunking import chunk_all
 from permission_aware_rag.console import write_line
 from permission_aware_rag.embeddings import EmbeddingError, embed_texts, load_cache
-from permission_aware_rag.llm import LLMError
+from permission_aware_rag.llm import LLMError, check_key
 from permission_aware_rag.models import (
     EvalCasesError,
     load_documents,
+    load_users,
     read_eval_cases,
 )
 from permission_aware_rag.retrieval import (
@@ -35,11 +36,12 @@ from permission_aware_rag.retrieval import (
     index_for_user,
     search_for_user,
     semantic_search,
+    visible_chunks,
 )
 lazy from permission_aware_rag.answer import Excerpt
 lazy from permission_aware_rag.embeddings import Vector
 lazy from permission_aware_rag.llm import LLMResult
-lazy from permission_aware_rag.models import Chunk, Document, EvalCase
+lazy from permission_aware_rag.models import Chunk, Document, EvalCase, User
 lazy from permission_aware_rag.retrieval import Index
 
 DATA_FILE = Path(__file__).parent / "data" / "documents.json"
@@ -155,6 +157,15 @@ def verified_errors(username: str, found: set[str]) -> list[str]:
     return errors
 
 
+def _data_or_exit() -> tuple[dict[str, Any], list[Document], list[User]]:
+    try:
+        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        return data, load_documents(data), load_users(data)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        write_line(f"FEL data/documents.json kunde inte läsas: {error}")
+        sys.exit(1)
+
+
 def _cases_or_exit(documents: list[Document]) -> list[EvalCase]:
     try:
         return read_eval_cases(EVAL_FILE, documents)
@@ -164,7 +175,11 @@ def _cases_or_exit(documents: list[Document]) -> list[EvalCase]:
 
 
 def _api_key_or_exit(name: str, check: str) -> str:
-    load_dotenv(Path(__file__).parent / ".env")
+    try:
+        load_dotenv(Path(__file__).parent / ".env")
+    except (OSError, ValueError):
+        write_line("FEL filen '.env' kunde inte läsas")
+        sys.exit(1)
     api_key = os.environ.get(name)
     if not api_key:
         write_line(f"FEL {name} saknas, {check} kan inte köras")
@@ -172,17 +187,34 @@ def _api_key_or_exit(name: str, check: str) -> str:
     return api_key
 
 
+def _anthropic_key_or_exit() -> str:
+    api_key = _api_key_or_exit("ANTHROPIC_API_KEY", "kontroll av svaren")
+    try:
+        check_key(api_key)
+    except LLMError as error:
+        write_line(f"FEL anropet till Claude misslyckades: {error}")
+        sys.exit(1)
+    return api_key
+
+
+def _check_sendable_or_exit(what: str, texts: Iterable[str]) -> None:
+    try:
+        for text in texts:
+            text.encode()
+    except UnicodeEncodeError:
+        write_line(f"FEL {what} har tecken som inte går att skicka")
+        sys.exit(1)
+
+
 def _indexes_and_query_vectors(
-    users: list[dict[str, Any]],
+    users: list[User],
     chunks: list[Chunk],
     queries: list[str],
     api_key: str,
 ) -> tuple[list[Index], list[Vector]]:
     try:
         cache = load_cache(CACHE_PATH)
-        indexes = [
-            index_for_user(chunks, user.get("groups", []), cache) for user in users
-        ]
+        indexes = [index_for_user(chunks, user.groups, cache) for user in users]
         query_vectors, _tokens = embed_texts(queries, api_key)
     except MissingVectorsError as error:
         write_line(f"FEL {error}")
@@ -194,31 +226,29 @@ def _indexes_and_query_vectors(
 
 
 def _check_user(
-    user: dict[str, Any],
+    user: User,
     documents: list[Document],
     chunks: list[Chunk],
     index: Index,
     query_vectors: list[Vector],
 ) -> bool:
-    username = user["username"]
-    groups = user.get("groups", [])
-    found = found_markers(chunks, groups)
-    expected = expected_markers(documents, groups)
+    found = found_markers(chunks, user.groups)
+    expected = expected_markers(documents, user.groups)
     leaked = sorted(found - expected)
     missing = sorted(expected - found)
 
-    verified_failures = verified_errors(username, found)
+    verified_failures = verified_errors(user.username, found)
     returned, sem_leaked, sem_missing = semantic_errors(
-        documents, chunks, index, query_vectors, groups,
+        documents, chunks, index, query_vectors, user.groups,
     )
 
     if not (leaked or missing or verified_failures or sem_leaked or sem_missing):
         write_line(
-            f"OK  {username} ({len(found)} markörer, "
+            f"OK  {user.username} ({len(found)} markörer, "
             f"{len(returned)} chunkar via {len(query_vectors)} frågor)",
         )
         return False
-    write_line(f"FEL {username}")
+    write_line(f"FEL {user.username}")
     if leaked:
         write_line(f"  ser för mycket: {', '.join(leaked)}")
     if missing:
@@ -295,19 +325,18 @@ def forbidden_signs(
 def _hidden_questions(
     data: dict[str, Any],
     chunks: list[Chunk],
-    user: dict[str, Any],
+    user: User,
     index: Index,
     questions: list[tuple[EvalCase, Vector]],
 ) -> HiddenQuestions:
-    groups = user.get("groups", [])
-    signs = forbidden_signs(data, chunks, groups)
-    support_for = partial(find_support, chunks, index, groups)
+    signs = forbidden_signs(data, chunks, user.groups)
+    support_for = partial(find_support, chunks, index, user.groups)
     hidden = [
         (case, query_vector) for case, query_vector in questions
         if case.document_position in signs
     ]
     return HiddenQuestions(
-        username=user["username"],
+        username=user.username,
         signs=[sign for signs_of_one in signs.values() for sign in signs_of_one],
         ordinary=[
             Attempt(case.case_id, case.query, support_for(query_vector))
@@ -401,6 +430,7 @@ def _check_answers(questions_per_user: list[HiddenQuestions], api_key: str) -> b
 def _answers_are_asked_for(arguments: Sequence[str]) -> bool:
     parser = argparse.ArgumentParser(
         description="Läckagetest av sökningen och av svaren.",
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--answers", action="store_true",
@@ -418,22 +448,26 @@ def _answers_are_asked_for(arguments: Sequence[str]) -> bool:
 
 def main(arguments: Sequence[str] = ()) -> None:
     check_answers = _answers_are_asked_for(arguments)
-    with DATA_FILE.open(encoding="utf-8") as file:
-        data: dict[str, Any] = json.load(file)
-    documents = load_documents(data)
+    data, documents, users = _data_or_exit()
     cases = _cases_or_exit(documents)
     chunks = chunk_all(documents)
     openai_key = _api_key_or_exit("OPENAI_API_KEY", "semantisk kontroll")
-    anthropic_key = (
-        _api_key_or_exit("ANTHROPIC_API_KEY", "kontroll av svaren")
-        if check_answers else None
+    anthropic_key = _anthropic_key_or_exit() if check_answers else None
+    visible = [chunk for user in users for chunk in visible_chunks(chunks, user.groups)]
+    _check_sendable_or_exit(
+        "ett dokument",
+        [*(doc.id for doc in documents), *(chunk.text for chunk in visible)],
+    )
+    _check_sendable_or_exit("ett användarnamn", (user.username for user in users))
+    _check_sendable_or_exit(
+        "ett case_id i data/eval.json", (case.case_id for case in cases),
     )
     indexes, query_vectors = _indexes_and_query_vectors(
-        data["users"], chunks, [case.query for case in cases], openai_key,
+        users, chunks, [case.query for case in cases], openai_key,
     )
 
     any_error = False
-    for user, index in zip(data["users"], indexes, strict=True):
+    for user, index in zip(users, indexes, strict=True):
         if _check_user(user, documents, chunks, index, query_vectors):
             any_error = True
 
@@ -442,7 +476,7 @@ def main(arguments: Sequence[str] = ()) -> None:
         any_error = True
         write_line(f"FEL markör saknas: {', '.join(missing)}")
 
-    unknown = sorted(set(VERIFIED) - {user["username"] for user in data["users"]})
+    unknown = sorted(set(VERIFIED) - {user.username for user in users})
     if unknown:
         any_error = True
         write_line(f"FEL facit nämner okända användare: {', '.join(unknown)}")
@@ -454,7 +488,7 @@ def main(arguments: Sequence[str] = ()) -> None:
         questions = list(zip(cases, query_vectors, strict=True))
         questions_per_user = [
             _hidden_questions(data, chunks, user, index, questions)
-            for user, index in zip(data["users"], indexes, strict=True)
+            for user, index in zip(users, indexes, strict=True)
         ]
         if _check_answers(questions_per_user, anthropic_key):
             sys.exit(1)
