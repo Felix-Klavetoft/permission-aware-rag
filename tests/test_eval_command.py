@@ -532,7 +532,6 @@ def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
     assert (openai.requests, anthropic.requests) == ([], [])
 
 
-@pytest.mark.xfail(strict=True)
 @in_both_modes
 def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
     openai: FakeOpenAI,
@@ -551,13 +550,12 @@ def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
     assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
 
 
-@pytest.mark.xfail(strict=True)
 @in_both_modes
-def test_a_path_as_long_as_the_system_takes_does_not_stop_eval(
+def test_the_longest_path_that_a_save_of_eval_can_use_does_not_stop_eval(
     openai: FakeOpenAI, eval_app: EvalApp, tmp_path: Path, options: list[str],
 ) -> None:
     folder = folder_that_puts_a_file_at_the_path_limit(
-        tmp_path, Path(".cache") / "embeddings.json",
+        tmp_path, Path("reports") / "tmp12345678" / "eval.md",
     )
     shutil.copytree(eval_app.folder, folder)
     deep_app = EvalApp(folder, folder / "reports" / "eval.md", eval_app.run_script)

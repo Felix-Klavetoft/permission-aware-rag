@@ -17,6 +17,7 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 
 I=src/permission_aware_rag/__init__.py
 E=src/permission_aware_rag/embeddings.py
+F=src/permission_aware_rag/files.py
 L=src/permission_aware_rag/llm.py
 M=main.py
 C=check_leaks.py
@@ -69,7 +70,7 @@ mutants=(
     "semantic-cache-in-working-directory|$M|groups, load_cache(CACHE_PATH))|groups, load_cache(Path(\".cache/embeddings.json\")))"
     "eval-cache-in-working-directory|$M|cache = load_cache(CACHE_PATH)|cache = load_cache(Path(\".cache/embeddings.json\"))"
     "reports-in-working-directory|$M|REPORTS = Path(__file__).parent / \"reports\"|REPORTS = Path(\"reports\")"
-    "temporary-cache-file-in-working-directory|$E|return path.with_name(path.name + \".tmp\")|return Path(path.name + \".tmp\")"
+    "temporary-cache-file-in-working-directory|$F|return path.with_name(uuid4().hex[: len(path.name)])|return Path(uuid4().hex[: len(path.name)])"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"

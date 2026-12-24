@@ -436,7 +436,6 @@ LEFTOVERS: dict[str, Callable[[Path], None]] = {
 }
 
 
-@pytest.mark.xfail
 @pytest.mark.parametrize("mask", [0o022, 0o200], ids=["umask-022", "umask-200"])
 @pytest.mark.parametrize("leave", LEFTOVERS.values(), ids=LEFTOVERS)
 def test_what_an_older_version_left_at_its_temporary_file_does_not_matter(
@@ -455,9 +454,8 @@ def test_what_an_older_version_left_at_its_temporary_file_does_not_matter(
     assert someone_elses.read_text(encoding="utf-8") == "a note"
 
 
-@pytest.mark.xfail(strict=True)
 @pytest.mark.usefixtures("openai")
-def test_a_path_as_long_as_the_system_takes_does_not_stop_embed(
+def test_the_longest_path_that_a_cache_can_have_does_not_stop_embed(
     tmp_path: Path,
 ) -> None:
     name = Path("cache.json")
@@ -468,7 +466,6 @@ def test_a_path_as_long_as_the_system_takes_does_not_stop_embed(
     assert load_cache(path) == {cache_key("a"): fake_vector("a")}
 
 
-@pytest.mark.xfail(strict=True)
 def test_a_new_cache_folder_that_hides_its_attributes_does_not_stop_embed(
     openai: FakeOpenAI, cache_in_own_home: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -480,7 +477,6 @@ def test_a_new_cache_folder_that_hides_its_attributes_does_not_stop_embed(
     assert len(load_cache(cache_in_own_home)) == 2
 
 
-@pytest.mark.xfail(strict=True)
 def test_two_saves_at_the_same_time_both_succeed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -638,11 +634,8 @@ def test_a_failed_save_keeps_the_old_cache(
     assert load_cache(path) == {"old": VECTOR}
 
 
-@pytest.mark.parametrize("step", ["write_text", "replace"])
-def test_an_interrupted_save_leaves_its_file_only_next_to_the_cache(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    step: str,
+def test_an_unfinished_save_is_only_next_to_the_cache_and_does_not_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for folder in ("work", "home", "temp"):
         (tmp_path / folder).mkdir()
@@ -651,19 +644,32 @@ def test_an_interrupted_save_leaves_its_file_only_next_to_the_cache(
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
     cache_dir = tmp_path / "repo" / ".cache"
-    real = getattr(Path, step)
 
-    def interrupted(self: Path, *_args: object, **_kwargs: object) -> object:
-        if step == "write_text":
-            real(self, "{", encoding="utf-8")
+    def files() -> list[Path]:
+        return [path for path in tmp_path.rglob("*") if path.is_file()]
+
+    unfinished: list[Path] = []
+
+    def interrupted(_self: Path, _target: Path) -> Path:
+        unfinished.extend(files())
         raise InterruptedError
 
-    monkeypatch.setattr(Path, step, interrupted)
+    monkeypatch.setattr(Path, "replace", interrupted)
 
     with pytest.raises(InterruptedError):
         save_cache(cache_dir / "embeddings.json", {"a": [1.0]})
 
-    monkeypatch.undo()
-    written = [path for path in tmp_path.rglob("*") if path.is_file()]
-    assert written
-    assert {path.parent for path in written} == {cache_dir}
+    assert [path.parent for path in unfinished] == [cache_dir]
+    assert files() == []
+
+
+def test_the_saved_cache_gets_the_permissions_of_an_ordinary_new_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache.json"
+    ordinary = tmp_path / "ordinary"
+    ordinary.touch()
+
+    save_cache(path, {"a": VECTOR})
+
+    assert path.stat().st_mode == ordinary.stat().st_mode

@@ -1,7 +1,6 @@
 import hashlib
 import json
 import math
-import os
 import re
 import sys
 import time
@@ -22,7 +21,7 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
-from permission_aware_rag.files import check_save
+from permission_aware_rag.files import check_save, make_folder, spare_path
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -196,10 +195,6 @@ def load_cache(path: Path) -> Cache:
     return cache
 
 
-def _unfinished(path: Path) -> Path:
-    return path.with_name(path.name + ".tmp")
-
-
 @contextmanager
 def _saving(path: Path) -> Generator[None]:
     try:
@@ -209,29 +204,21 @@ def _saving(path: Path) -> Generator[None]:
         raise EmbeddingError(msg) from error
 
 
-def _save_trial(trial: Path) -> None:
-    try:
-        save_cache(trial, {})
-    finally:
-        _unfinished(trial).unlink(missing_ok=True)
-
-
 def check_cache_can_be_saved(path: Path) -> None:
-    unfinished = _unfinished(path)
     with _saving(path):
-        check_save(path, _save_trial)
-        if unfinished.is_symlink():
-            os.close(os.open(unfinished, os.O_WRONLY | os.O_CREAT, 0o666))
-        else:
-            with suppress(FileNotFoundError):
-                os.close(os.open(unfinished, os.O_WRONLY))
+        check_save(path, lambda trial: save_cache(trial, {}))
 
 
 def save_cache(path: Path, cache: Cache) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = _unfinished(path)
-    tmp_path.write_text(json.dumps(cache), encoding="utf-8")
-    tmp_path.replace(path)
+    make_folder(path.parent)
+    unfinished = spare_path(path)
+    file = unfinished.open("x", encoding="utf-8")
+    try:
+        with file:
+            file.write(json.dumps(cache))
+        unfinished.replace(path)
+    finally:
+        unfinished.unlink(missing_ok=True)
 
 
 def embed_with_cache(

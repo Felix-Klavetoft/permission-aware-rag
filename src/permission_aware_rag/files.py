@@ -4,8 +4,17 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 
+def make_folder(path: Path) -> None:
+    with suppress(FileExistsError):
+        path.mkdir(parents=True)
+
+
+def spare_path(path: Path) -> Path:
+    return path.with_name(uuid4().hex[: len(path.name)])
+
+
 def check_save(path: Path, save: Callable[[Path], None]) -> None:
-    trial = path.with_name(f"{uuid4()}{path.suffix}")
+    trial = spare_path(path)
     try:
         save(trial)
     finally:
