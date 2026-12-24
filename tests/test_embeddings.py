@@ -446,6 +446,18 @@ def test_a_full_disk_stops_embed_before_any_request_and_leaves_no_file(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_first_request_that_fails_leaves_no_file(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    openai.responses.append(error_response(401, None))
+
+    with pytest.raises(EmbeddingError):
+        embed_with_cache(["a"], API_KEY, cache_path=tmp_path / "cache.json")
+
+    assert len(openai.requests) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(
     openai: FakeOpenAI, cache_in_own_home: Path,
 ) -> None:
