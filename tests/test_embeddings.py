@@ -33,7 +33,7 @@ from tests.conftest import (
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
-    overlap_the_next_save,
+    overlap_the_next_saves,
     refuse_to_replace,
     remove_write_permission,
     umask,
@@ -487,7 +487,7 @@ def test_two_saves_at_the_same_time_both_succeed(
         save_cache(path, {"other": VECTOR})
         seen.append(load_cache(path))
 
-    overlap_the_next_save(monkeypatch, tmp_path, other_save)
+    overlap_the_next_saves(monkeypatch, tmp_path, other_save)
     save_cache(path, {"own": VECTOR})
     seen.append(load_cache(path))
 

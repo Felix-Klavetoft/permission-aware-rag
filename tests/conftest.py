@@ -255,7 +255,7 @@ def folder_that_puts_a_file_at_the_path_limit(base: Path, file: Path) -> Path:
     return folder / ("d" * (left - 1))
 
 
-def overlap_the_next_save(
+def overlap_the_next_saves(
     monkeypatch: pytest.MonkeyPatch, folder: Path, *other_runs: Callable[[], None],
 ) -> None:
     waiting = list(other_runs)

@@ -34,7 +34,7 @@ from permission_aware_rag.evaluation import (
     may_see_target,
     with_section,
 )
-from permission_aware_rag.files import check_save, make_folder
+from permission_aware_rag.files import check_save, make_folder_if_missing
 from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
@@ -222,7 +222,7 @@ def _ask(data: Data, username: str, query: str) -> None:
 def _replace_report(
     path: Path, current_text: Callable[[], str], newline: str | None = None,
 ) -> None:
-    make_folder(path.parent)
+    make_folder_if_missing(path.parent)
     with TemporaryDirectory(dir=path.parent) as own_folder:
         unfinished = Path(own_folder) / path.name
         written = None

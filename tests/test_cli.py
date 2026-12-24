@@ -28,7 +28,7 @@ from tests.conftest import (
     load_data,
     load_eval_data,
     no_sleep,
-    overlap_the_next_save,
+    overlap_the_next_saves,
     remove_write_permission,
 )
 
@@ -269,7 +269,7 @@ def test_two_reports_at_the_same_time_both_succeed(
     def other_run() -> None:
         codes.append(run_script(*MAIN).code)
 
-    overlap_the_next_save(monkeypatch, saved.parent, other_run)
+    overlap_the_next_saves(monkeypatch, saved.parent, other_run)
     codes.append(run_script(*MAIN).code)
 
     assert codes == [0, 0]

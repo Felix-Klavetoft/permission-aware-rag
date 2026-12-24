@@ -4,7 +4,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 
-def make_folder(path: Path) -> None:
+def make_folder_if_missing(path: Path) -> None:
     with suppress(FileExistsError):
         path.mkdir(parents=True)
 

@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
-from permission_aware_rag.files import check_save, make_folder, spare_path
+from permission_aware_rag.files import check_save, make_folder_if_missing, spare_path
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -210,7 +210,7 @@ def check_cache_can_be_saved(path: Path) -> None:
 
 
 def save_cache(path: Path, cache: Cache) -> None:
-    make_folder(path.parent)
+    make_folder_if_missing(path.parent)
     unfinished = spare_path(path)
     file = unfinished.open("x", encoding="utf-8")
     try:

@@ -26,7 +26,7 @@ from tests.conftest import (
     hide_attributes_of_folders,
     key_fragments_in,
     no_write_permission_in_new_folders,
-    overlap_the_next_save,
+    overlap_the_next_saves,
     quote_the_first_chunk,
     refuse_to_replace,
     remove_write_permission,
@@ -302,7 +302,7 @@ def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
         fill_the_disk(monkeypatch, eval_app.saved.parent)
         others.append(eval_app.run(USERS, CASES))
 
-    overlap_the_next_save(monkeypatch, eval_app.saved.parent, other_run)
+    overlap_the_next_saves(monkeypatch, eval_app.saved.parent, other_run)
     result = eval_app.run(USERS, CASES)
 
     assert result.code == 0
@@ -389,7 +389,7 @@ def test_what_the_other_mode_saves_before_the_replacement_is_kept(
     def second_other_run() -> None:
         eval_app.run(USERS, CASES, *other_options)
 
-    overlap_the_next_save(
+    overlap_the_next_saves(
         monkeypatch, eval_app.saved.parent, first_other_run, second_other_run,
     )
     result = eval_app.run(USERS, CASES, *options)

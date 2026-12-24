@@ -593,11 +593,13 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 **A new file for each save of the cache:** `save_cache` writes to a new file next to `embeddings.json`, through the handle that made it, and then replaces `embeddings.json`. Before, every save went through `embeddings.json.tmp`. A link or a file without write permission at that name could stop the save, and two `embed` at the same time took the file from each other. `eval` and the report already had a temporary folder for each save. An `embeddings.json.tmp` from an earlier version is no longer used. You can delete it.
 
+**A folder that is there:** `make_folder_if_missing` in `files.py` does not use `mkdir(exist_ok=True)`, which asks for the attributes of the folder. An access list on the parent can hide them in a new folder. The check then made the folder, and the first save after it failed.
+
 **What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. A disk with too little space for the whole file passes the check too, because the check writes almost nothing. When the save fails after the check, it gives the same text and exit 1, but the calls before it are paid for. `embed` keeps the vectors that it had saved. `eval` has printed its shares.
 
 **The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
 
-**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing. If an access list denies delete on new files in the folder, each stopped run leaves the file that the check made. An `embed` that is killed in the middle of a save leaves its unfinished file in `.cache/`. You can delete such files.
+**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing. If an access list denies delete on new files in the folder, each stopped run leaves what the check made there. An `embed` that is killed in the middle of a save leaves its unfinished file in `.cache/`. You can delete such files.
 
 **Alternatives:**
 - One function that saves both files, through a new file next to each. Rejected, because an access list on `reports/` can deny delete on new files. That save then fails, and the save through a temporary folder works.
