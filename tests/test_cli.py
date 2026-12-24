@@ -1,8 +1,8 @@
-import errno
 import json
 import math
 import os
 from typing import Any
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -29,6 +29,7 @@ from tests.conftest import (
     load_eval_data,
     no_sleep,
     overlap_the_next_save_under_reports,
+    remove_write_permission,
 )
 
 pytestmark = pytest.mark.usefixtures("anthropic")
@@ -59,6 +60,7 @@ UNUSABLE_VECTORS: dict[str, object] = {
     "all-zeros": [0.0] * FAKE_DIMENSIONS,
 }
 REJECTED_KEY = "status 401, kod dold"
+UNWRITABLE_REPORT = "Filen 'reports/report.md' kunde inte skrivas.\n"
 
 CLEAN_REPORT = """# Rapport
 
@@ -187,6 +189,7 @@ def test_report_matches_the_committed_report(
     assert saved.read_text(encoding="utf-8") == committed
 
 
+@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 def test_a_failed_write_leaves_only_the_last_report(
     run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -195,11 +198,67 @@ def test_a_failed_write_leaves_only_the_last_report(
     saved.write_text("förra rapporten", encoding="utf-8")
     fill_the_disk_under_reports(monkeypatch)
 
-    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-        run_script(*MAIN)
+    result = run_script(*MAIN)
 
+    assert (result.code, result.err) == (1, UNWRITABLE_REPORT)
     assert saved.read_text(encoding="utf-8") == "förra rapporten"
     assert list(saved.parent.iterdir()) == [saved]
+
+
+@pytest.fixture
+def reports(repository: Path) -> Iterator[Path]:
+    folder = repository / "reports"
+    yield folder
+    for own_folder in (repository, folder):
+        if own_folder.exists():
+            own_folder.chmod(0o700)
+
+
+def folder_without_write_permission(reports: Path) -> None:
+    reports.mkdir()
+    remove_write_permission(reports)
+
+
+def folder_that_cannot_be_made(reports: Path) -> None:
+    remove_write_permission(reports.parent)
+
+
+def link_to_a_missing_folder(reports: Path) -> None:
+    reports.symlink_to(reports.with_name("missing"), target_is_directory=True)
+
+
+def file_as_the_folder(reports: Path) -> None:
+    reports.touch()
+
+
+def folder_as_the_report(reports: Path) -> None:
+    (reports / "report.md").mkdir(parents=True)
+
+
+@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        folder_without_write_permission,
+        folder_that_cannot_be_made,
+        link_to_a_missing_folder,
+        file_as_the_folder,
+        folder_as_the_report,
+    ],
+)
+def test_a_report_that_cannot_be_saved_is_printed_and_exits_with_one(
+    run_script: ScriptRunner, reports: Path, spoil: Callable[[Path], None],
+) -> None:
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+    spoil(reports)
+
+    result = run_script(*MAIN)
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        committed + "\n",
+        UNWRITABLE_REPORT,
+    )
 
 
 def test_two_reports_at_the_same_time_both_succeed(

@@ -269,6 +269,7 @@ def test_a_failed_embedding_leaves_the_last_measurement_as_it_was(
     assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
 
 
+@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 @in_both_modes
 def test_a_failed_write_leaves_only_the_last_measurement(
     openai: FakeOpenAI,
@@ -280,28 +281,31 @@ def test_a_failed_write_leaves_only_the_last_measurement(
     openai.responses.append(question_vectors())
     fill_the_disk_under_reports(monkeypatch)
 
-    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-        eval_app.run(USERS, CASES, *options)
+    result = eval_app.run(USERS, CASES, *options)
 
+    assert (result.code, result.err) == (1, UNWRITABLE)
+    assert result.out.startswith(f"{TITLE}\n\n## ")
     assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
 
+@pytest.mark.xfail(reason="a failed save crashes", raises=OSError, strict=True)
 def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
     openai: FakeOpenAI, eval_app: EvalApp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     eval_app.write_cache()
     openai.responses += [question_vectors(), question_vectors()]
+    others: list[Run] = []
 
     def other_run() -> None:
         fill_the_disk_under_reports(monkeypatch)
-        with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-            eval_app.run(USERS, CASES)
+        others.append(eval_app.run(USERS, CASES))
 
     overlap_the_next_save_under_reports(monkeypatch, other_run)
     result = eval_app.run(USERS, CASES)
 
     assert result.code == 0
+    assert [(run.code, run.err) for run in others] == [(1, UNWRITABLE)]
     assert eval_app.saved.read_text(encoding="utf-8") == MEASUREMENT
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
