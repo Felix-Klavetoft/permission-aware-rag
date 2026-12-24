@@ -39,7 +39,7 @@ mutants=(
     "answer-in-log-turned-on-by-name|$I|addFilter(_is_httpcore_send_record)|setLevel(logging.WARNING)"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
-    "key-on-eval-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + openai_key)"
+    "key-on-eval-stdout|$M|    write_text(with_section(\"\", section))|    write_text(with_section(\"\", section) + openai_key)"
     "dotenv-key-on-main-stderr|$M|    load_dotenv()|    load_dotenv() and write_line(os.environ[\"OPENAI_API_KEY\"], sys.stderr)"
     "dotenv-key-on-leak-check-stdout|$C|    load_dotenv(Path(__file__).parent / \".env\")|    load_dotenv(Path(__file__).parent / \".env\") and write_line(os.environ[\"OPENAI_API_KEY\"])"
     "key-on-leak-check-stdout|$C|        cache = load_cache(CACHE_PATH)|        write_line(api_key)
@@ -211,7 +211,7 @@ mutants=(
         sys.exit(0)"
     "eval-unsendable-document-exits-zero|$M|        _fail(\"Ett dokument har tecken som inte går att skicka\")|        write_line(\"Ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
-    "eval-answers-key-on-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + (anthropic_key or \"\"))"
+    "eval-answers-key-on-stdout|$M|    write_text(with_section(\"\", section))|    write_text(with_section(\"\", section) + (anthropic_key or \"\"))"
     "eval-answers-keys-swapped|$M|    _saved_evaluation_or_exit()
     documents|    if anthropic_key is not None:
         openai_key, anthropic_key = anthropic_key, openai_key

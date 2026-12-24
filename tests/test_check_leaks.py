@@ -11,6 +11,8 @@ from permission_aware_rag import models, retrieval
 from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
 from tests.conftest import (
     DATA_FILE,
+    LINE_BREAKS,
+    LINE_BREAKS_ESCAPED,
     LONG_NUMBER,
     NESTED_LISTS,
     load_data,
@@ -351,6 +353,21 @@ def test_a_text_that_cannot_be_encoded_and_nobody_may_see_changes_nothing(
     check_leaks.main()
 
     assert [line[:4] for line in capsys.readouterr().out.splitlines()] == ["OK  "] * 7
+
+
+@pytest.mark.usefixtures("filled_cache")
+def test_a_line_break_in_an_id_does_not_split_the_line_about_a_missing_marker(
+    data_file: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    hidden = FIRST_DOCUMENT | {"id": f"a{LINE_BREAKS}b", "allowed_groups": []}
+    data = DATA | {"documents": [*DATA["documents"], hidden]}
+    data_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        check_leaks.main()
+
+    *_users, last = capsys.readouterr().out.splitlines()
+    assert last == f"FEL markör saknas: NV-31 i a{LINE_BREAKS_ESCAPED}b (position 30)"
 
 
 @pytest.mark.parametrize(

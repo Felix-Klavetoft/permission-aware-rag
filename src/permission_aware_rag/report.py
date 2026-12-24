@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 from permission_aware_rag.chunking import CHUNK_SIZE, chunk_all
+from permission_aware_rag.console import on_one_line
 from permission_aware_rag.models import load_documents
 lazy from permission_aware_rag.models import Chunk
 
@@ -281,4 +282,4 @@ def build_report(data: Data) -> list[str]:
         visible_count = len(visible_documents(documents, user.get("groups", [])))
         lines.append(f"- {user['username']}: {visible_count}")
 
-    return lines
+    return [on_one_line(line) for line in lines]

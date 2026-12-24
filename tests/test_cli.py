@@ -19,6 +19,8 @@ from tests.conftest import (
     DATA_FILE,
     DOTENV_KEY,
     FAKE_DIMENSIONS,
+    LINE_BREAKS,
+    LINE_BREAKS_ESCAPED,
     LONG_NUMBER,
     NESTED_LISTS,
     ROOT,
@@ -570,6 +572,23 @@ def test_a_path_the_system_cannot_open_exits_with_one_and_a_short_error(
     assert (result.code, result.out) == (1, "")
     assert result.err.startswith(f"Filen '{name}' ")
     assert result.err.count("\n") == 1
+
+
+def test_a_line_break_in_an_argument_does_not_split_the_error(
+    run_script: ScriptRunner, tmp_path: Path,
+) -> None:
+    name, shown = (f"a{breaks}b" for breaks in (LINE_BREAKS, LINE_BREAKS_ESCAPED))
+    file = write_data(tmp_path, clean_data())
+
+    missing = run_script("main.py", name)
+    unknown = [
+        run_script("main.py", file, command, "--user", name, "--query", "x")
+        for command in ("search", "semantic", "ask")
+    ]
+
+    assert missing.err.startswith(f"Filen '{shown}' ")
+    assert missing.err.count("\n") == 1
+    assert [run.err for run in unknown] == [f"Okänd användare: {shown}\n"] * 3
 
 
 def test_a_file_the_system_refuses_to_read_exits_with_one(

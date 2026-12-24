@@ -12,6 +12,8 @@ import pytest
 from tests.conftest import (
     DATA_FILE,
     EVAL_FILE,
+    LINE_BREAKS,
+    LINE_BREAKS_ESCAPED,
     LONG_NUMBER,
     NESTED_LISTS,
     ROOT,
@@ -38,6 +40,7 @@ MAIN_ARGUMENTS = {
 }
 COMMANDS = {*MAIN_ARGUMENTS, LEAK_CHECK}
 READ_THE_CACHE = COMMANDS - {"report", "search"}
+PRINT_NAMES = {"report", "search", "semantic", "ask", LEAK_CHECK}
 
 DATA = load_data()
 MANY_LINES = "rad\n" * 1000
@@ -166,6 +169,39 @@ def test_malformed_input_gives_no_traceback(app: App, name: str, command: str) -
     shown = result.out + result.err
     assert result.code == 0 or (result.code, len(shown.splitlines())) == (1, 1)
     assert result.code == 0 or len(shown) <= MAX_ERROR_LENGTH
+
+
+def end_names_with(app: App, ending: str) -> None:
+    documents(
+        DATA
+        | {
+            "documents": [d | {"id": d["id"] + ending} for d in DATA["documents"]],
+            "users": [
+                *DATA["users"], {"username": f"eva.lind{ending}", "groups": ["it"]},
+            ],
+        },
+    )(app)
+    cases = [
+        case
+        | {name: case[name] + ending for name in ("case_id", "document_id")}
+        for case in load_eval_data()["cases"]
+    ]
+    text_in(QUESTIONS, json.dumps({"cases": cases}))(app)
+
+
+@pytest.mark.parametrize("command", sorted(COMMANDS))
+def test_a_line_break_in_a_name_is_printed_as_its_escape(
+    app: App, command: str,
+) -> None:
+    end_names_with(app, "¤")
+    ordinary = app.run(command)
+    end_names_with(app, LINE_BREAKS)
+
+    result = app.run(command)
+
+    assert ("¤" in ordinary.out) == (command in PRINT_NAMES)
+    assert (result.code, result.err) == (0, ordinary.err)
+    assert result.out == ordinary.out.replace("¤", LINE_BREAKS_ESCAPED)
 
 
 @pytest.mark.parametrize("command", sorted(READ_THE_CACHE))

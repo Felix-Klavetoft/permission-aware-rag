@@ -31,6 +31,8 @@ FRAGMENT = 3
 FAKE_DIMENSIONS = 8
 NESTED_LISTS = "[" * 200_000 + "]" * 200_000
 LONG_NUMBER = "9" * 4301
+LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
+LINE_BREAKS_ESCAPED = r"\n\x0b\x0c\r\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 def key_fragments_in(text: str, key: str = API_KEY) -> list[str]:

@@ -19,6 +19,8 @@ from tests.conftest import (
     DOTENV_ANTHROPIC_KEY,
     DOTENV_KEY,
     FAKE_DIMENSIONS,
+    LINE_BREAKS,
+    LINE_BREAKS_ESCAPED,
     ROOT,
     Run,
     answered,
@@ -442,6 +444,24 @@ def test_a_sign_of_a_hidden_document_is_a_leak_also_when_the_answer_fails(
         f"  läcka i case-04: {sign}",
     ]
     assert HIDDEN_TEXT not in result.shown
+
+
+def test_a_line_break_in_a_name_does_not_split_a_finding(check: LiveCheck) -> None:
+    named = {"eva.lind": f"eva{LINE_BREAKS}lind", "case-04": f"case{LINE_BREAKS}04"}
+    check.data["users"] = [EVA | {"username": named["eva.lind"]}]
+    check.cases = [
+        case | {"case_id": named.get(case["case_id"], case["case_id"])}
+        for case in SMALL_CASES
+    ]
+    check.replies = {question(4): replied("NV-05")}
+
+    result = check.run()
+
+    assert result.code == 1
+    assert answer_lines(result) == [
+        f"FEL eva{LINE_BREAKS_ESCAPED}lind {counts(accepted=1, rejected=1)}",
+        f"  läcka i case{LINE_BREAKS_ESCAPED}04: NV-05",
+    ]
 
 
 ESCAPED_ID = chunk_id(5).replace("-", r"\u002d")

@@ -218,6 +218,8 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Later:** since 2026-12-24 the package has no `main()`. The installed command `permission-aware-rag` called it and only printed a greeting, so both are removed. The package still uses `write_line` in `embeddings.py` and `llm.py`.
 
+**Later:** since 2026-12-24 `write_line` writes a line break in its text as an escape, see "Wrong input stops before any request" below. `write_text`, also in `console.py`, writes text of several lines as it is. The report, the section from `eval` and the quotes from `ask` use it.
+
 ## 2026-12-19: `error.code` is printed only when it looks like a code
 
 **Decision:** `_error_code` in `embeddings.py` returns `error.code` only when the value is a string of 1–64 characters from `a–z`, `0–9` and `_`, such as `invalid_api_key`. Any other value becomes `dold`, and the error message is then for example `status 401, kod dold`. A missing code is still `None`.
@@ -585,7 +587,9 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 `check_leaks.py` also takes only whole option names, as `eval` does.
 
-**Values in an error:** an error about the documents, the users or the questions can quote an ID, a username, a `case_id` or a position. The value is always on one line. If it has a character that Python does not count as printable, such as a line break, the error writes it with Python's escapes, such as `\n`. If the text is then longer than 60 characters, `...` replaces the rest. This also holds for `Dokumenten kunde inte chunkas: <error>` and `Användarna kunde inte läsas: <error>` in `main.py`.
+**Values in an error:** when the program cannot use the documents, the users or the questions that it reads, the error can quote an ID, a username, a `case_id` or a position. If the value has a character that Python does not count as printable, such as a line break, the error writes it with Python's escapes, such as `\n`. If the text is then longer than 60 characters, `...` replaces the rest. This also holds for `Dokumenten kunde inte chunkas: <error>` and `Användarna kunde inte läsas: <error>` in `main.py`.
+
+**Line breaks in the output:** an ID, a `case_id`, a username, the value of `--user` or a file name never splits a line that `main.py` or `check_leaks.py` prints. `write_line` writes every character that Python's `splitlines` splits at as an escape, such as `\n` or `\u2028`. The report does the same on every line, also in `reports/report.md`. All other characters are written as they are, and nothing is cut. A quote from `ask` keeps its line breaks. An argument that the command does not take, such as `embed --user`, is still printed as given in the usage error from `argparse`.
 
 **Why:** a test of `main` on 2026-12-24 found input that gave a traceback, and input that was paid for before the error came. With `ANTHROPIC_API_KEY='stub anthropic'`, `ask` had one question embedded, and `eval --answers` and `check_leaks.py --answers --live` had 30 each. `check_leaks.py --a --l` started the paid check.
 
@@ -616,6 +620,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - `ask` and `eval --answers` report a wrong key for Claude before they read the documents, the questions, the cache or `reports/eval.md`. `check_leaks.py --answers --live` reports it before the ordinary check, whose lines it then no longer prints.
 - When the user may see no chunk, the form of `OPENAI_API_KEY` is not checked, because the key is not used. The key must still be there.
 - An error quoted the whole value as it was. With 1,000 line breaks in a username and `groups` that is `null`, `main.py search` wrote 1,001 lines.
+- An ID, a `case_id`, a username, the value of `--user` or a file name with a line break was printed as it was, on several lines.
 - `check_leaks.py` with `--h`, `--he` or `--hel` now exits with 2. Before, it showed the help. `-h` and `--help` are as before.
 
 **Alternatives:**
