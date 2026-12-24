@@ -171,6 +171,23 @@ def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "write_text", cut_short)
 
 
+def refuse_to_replace(monkeypatch: pytest.MonkeyPatch, saved: Path) -> None:
+    replace = Path.replace
+
+    def refuse(self: Path, target: Path) -> Path:
+        if target.absolute() == saved:
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", refuse)
+
+
+def take_write_permission(path: Path) -> None:
+    path.chmod(0o500 if path.is_dir() else 0o400)
+    if os.access(path, os.W_OK):
+        pytest.skip("this user writes there anyway, as root and Windows do")
+
+
 def overlap_the_next_save_under_reports(
     monkeypatch: pytest.MonkeyPatch, other_run: Callable[[], None],
 ) -> None:

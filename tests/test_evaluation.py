@@ -312,3 +312,64 @@ def test_a_citation_from_another_document_with_the_same_id_is_not_the_target(
 
     assert measured.approved_share == 1
     assert measured.target_cited_share == int(cited_position == target_position)
+
+
+OLD_ANSWERS = "## Svar\n\ngamla svaren\n\n### Mer\nrad"
+NEW_ANSWERS = "## Svar\n\nnya svaren"
+line_breaks = pytest.mark.parametrize(
+    "line_break", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"],
+)
+
+
+@pytest.mark.xfail(reason="other text changes", strict=True)
+@line_breaks
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("\n\n# Mätning\n\n\n\n", "\n\n\n\n## Hämtning\n\n\n"),
+        ("# Mätning\n", "\n# Eget"),
+        ("# Mätning\n\n", "\n  \n\t\n## Hämtning\n"),
+        ("# Mätning\n\n", "\n"),
+    ],
+    ids=["extra-blank-lines", "no-blank-lines", "blank-with-spaces", "at-the-end"],
+)
+def test_a_section_is_replaced_without_a_change_around_it(
+    before: str, after: str, line_break: str,
+) -> None:
+    saved, expected = [
+        f"{before}{section}{after}".replace("\n", line_break)
+        for section in (OLD_ANSWERS, NEW_ANSWERS)
+    ]
+
+    assert with_section(saved, NEW_ANSWERS) == expected
+
+
+@pytest.mark.xfail(reason="three of the twelve cases already pass")
+@line_breaks
+@pytest.mark.parametrize(
+    ("saved", "added"),
+    [
+        ("# Mätning\n\n## Hämtning\nrad", "\n\n"),
+        ("# Mätning\n\n## Hämtning\nrad\n", "\n"),
+        ("# Mätning\n\n## Hämtning\nrad\n\n", ""),
+        ("\n# Mätning\n\n\n## Hämtning\nrad\n\n\n", ""),
+    ],
+    ids=["no-line-break-last", "one-last", "two-last", "extra-blank-lines"],
+)
+def test_a_new_section_comes_last_after_a_blank_line(
+    saved: str, added: str, line_break: str,
+) -> None:
+    saved = saved.replace("\n", line_break)
+
+    expected = saved + f"{added}{NEW_ANSWERS}".replace("\n", line_break)
+    assert with_section(saved, NEW_ANSWERS) == expected
+
+
+@pytest.mark.xfail(reason="other text changes", strict=True)
+def test_a_section_gets_the_first_line_break_of_a_file_that_mixes_them() -> None:
+    saved = f"# Mätning\r\n\n{OLD_ANSWERS}\n\r\n# Eget\n"
+
+    after = with_section(saved, NEW_ANSWERS)
+
+    section = NEW_ANSWERS.replace("\n", "\r\n")
+    assert after == f"# Mätning\r\n\n{section}\n\r\n# Eget\n"

@@ -6,7 +6,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from typing import Any
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -25,7 +25,9 @@ from tests.conftest import (
     key_fragments_in,
     overlap_the_next_save_under_reports,
     quote_the_first_chunk,
+    refuse_to_replace,
     sent_parts,
+    take_write_permission,
     text_block,
 )
 lazy from tests.conftest import FakeAnthropic, FakeOpenAI, Run, ScriptRunner
@@ -134,6 +136,7 @@ ONE_SIDED = (
     "Frågorna i data/eval.json ger inte både synliga och osynliga måldokument.\n"
 )
 UNREADABLE = "Filen 'reports/eval.md' kunde inte läsas.\n"
+UNWRITABLE = "Filen 'reports/eval.md' kunde inte skrivas.\n"
 UNSENDABLE = "Ett dokument har tecken som inte går att skicka\n"
 TITLE = "# Mätning"
 LAST_RETRIEVAL_SECTION = "## Hämtning\n\nförra hämtningen"
@@ -201,14 +204,17 @@ class EvalApp:
 
 
 @pytest.fixture
-def eval_app(tmp_path: Path, run_script: ScriptRunner) -> EvalApp:
+def eval_app(tmp_path: Path, run_script: ScriptRunner) -> Iterator[EvalApp]:
     folder = tmp_path / "app"
     (folder / "data").mkdir(parents=True)
     shutil.copy(ROOT / "main.py", folder)
     saved = tmp_path / "reports" / "eval.md"
     saved.parent.mkdir()
     saved.write_text(LAST_SAVED, encoding="utf-8")
-    return EvalApp(folder, saved, run_script)
+    yield EvalApp(folder, saved, run_script)
+    for own_folder in (tmp_path, saved.parent):
+        if own_folder.exists():
+            own_folder.chmod(0o700)
 
 
 def test_eval_prints_the_measurement_and_saves_it_in_the_working_directory(
@@ -349,7 +355,8 @@ def test_the_saved_file_is_the_printed_text_when_there_was_no_file(
     result = eval_app.run(USERS, CASES, *options)
 
     assert result.code == 0
-    assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+    printed = result.out.removesuffix("\n")
+    assert eval_app.saved.read_bytes() == printed.replace("\n", os.linesep).encode()
 
 
 @pytest.mark.parametrize(
@@ -414,6 +421,99 @@ def test_a_saved_file_that_cannot_be_read_stops_eval_before_any_request(
 
     assert (result.code, result.out, result.err) == (1, "", UNREADABLE)
     assert (openai.requests, anthropic.requests) == ([], [])
+
+
+def link_reports_to_a_missing_folder(saved: Path) -> None:
+    shutil.rmtree(saved.parent)
+    missing = saved.parent.with_name("missing")
+    saved.parent.symlink_to(missing, target_is_directory=True)
+
+
+def take_write_permission_from_reports(saved: Path) -> None:
+    take_write_permission(saved.parent)
+
+
+def leave_no_way_to_make_reports(saved: Path) -> None:
+    shutil.rmtree(saved.parent)
+    take_write_permission(saved.parent.parent)
+
+
+@pytest.mark.xfail(reason="no check yet", raises=OSError, strict=True)
+@in_both_modes
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        link_reports_to_a_missing_folder,
+        take_write_permission_from_reports,
+        leave_no_way_to_make_reports,
+    ],
+)
+def test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    options: list[str],
+    spoil: Callable[[Path], None],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    spoil(eval_app.saved)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@pytest.mark.xfail(reason="no check yet", raises=PermissionError, strict=True)
+@in_both_modes
+def test_a_measurement_the_system_refuses_to_replace_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    refuse_to_replace(monkeypatch, eval_app.saved)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
+    assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+@pytest.mark.xfail(reason="other text changes", raises=AssertionError, strict=True)
+@pytest.mark.parametrize(
+    ("options", "own"),
+    [(RETRIEVAL, LAST_RETRIEVAL_SECTION), (ANSWERS, LAST_ANSWERS_SECTION)],
+    ids=MODES,
+)
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_bytes_outside_its_own_section_stay_in_the_saved_file(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    options: list[str],
+    own: str,
+    line_break: str,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    before = f"\n{TITLE}\n\n\n{own}\n\n\n{OWN_TEXT}\n\n".replace("\n", line_break)
+    eval_app.saved.write_bytes(before.encode())
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert result.code == 0
+    after = before.replace(
+        own.replace("\n", line_break),
+        section_in(result.out).replace("\n", line_break),
+    )
+    assert after != before
+    assert eval_app.saved.read_bytes() == after.encode()
 
 
 @in_both_modes

@@ -3,7 +3,7 @@ import json
 import math
 import tempfile
 from pathlib import Path
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Iterator, Sequence
 
 import httpx
 import pytest
@@ -28,6 +28,8 @@ from tests.conftest import (
     embedding_response,
     fake_vector,
     key_fragments_in,
+    refuse_to_replace,
+    take_write_permission,
 )
 
 VECTOR = [1.0] * 1536
@@ -288,6 +290,94 @@ def test_a_folder_as_cache_stops_embed_before_any_request(
         embed_with_cache(["a"], API_KEY, cache_path=tmp_path)
 
     assert str(caught.value) == f"cachen '{tmp_path}' kunde inte läsas"
+    assert openai.requests == []
+
+
+@pytest.fixture
+def unusable_cache(tmp_path: Path) -> Iterator[Path]:
+    home = tmp_path / "home"
+    home.mkdir()
+    yield home / ".cache" / "embeddings.json"
+    for folder in (home, home / ".cache"):
+        if folder.exists():
+            folder.chmod(0o700)
+
+
+def link_to_a_missing_folder(cache: Path) -> None:
+    missing = cache.parent.with_name("missing")
+    cache.parent.symlink_to(missing, target_is_directory=True)
+
+
+def folder_without_write_permission(cache: Path) -> None:
+    cache.parent.mkdir()
+    take_write_permission(cache.parent)
+
+
+def folder_that_cannot_be_made(cache: Path) -> None:
+    take_write_permission(cache.parent.parent)
+
+
+def folder_as_the_unfinished_file(cache: Path) -> None:
+    cache.with_name("embeddings.json.tmp").mkdir(parents=True)
+
+
+def unfinished_file_without_write_permission(cache: Path) -> None:
+    cache.parent.mkdir()
+    unfinished = cache.with_name("embeddings.json.tmp")
+    unfinished.touch()
+    take_write_permission(unfinished)
+
+
+@pytest.mark.xfail(reason="no check yet", raises=OSError, strict=True)
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        link_to_a_missing_folder,
+        folder_without_write_permission,
+        folder_that_cannot_be_made,
+        folder_as_the_unfinished_file,
+        unfinished_file_without_write_permission,
+    ],
+)
+def test_a_cache_that_cannot_be_saved_stops_embed_before_any_request(
+    openai: FakeOpenAI, unusable_cache: Path, spoil: Callable[[Path], None],
+) -> None:
+    spoil(unusable_cache)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+
+    assert str(caught.value) == f"cachen '{unusable_cache}' kunde inte skrivas"
+    assert openai.requests == []
+
+
+@pytest.mark.xfail(reason="no check yet", raises=PermissionError, strict=True)
+def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    save_cache(path, {"k": VECTOR})
+    refuse_to_replace(monkeypatch, path)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert openai.requests == []
+    assert list(tmp_path.iterdir()) == [path]
+    assert load_cache(path) == {"k": VECTOR}
+
+
+def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(
+    openai: FakeOpenAI, unusable_cache: Path,
+) -> None:
+    embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+    openai.requests.clear()
+    take_write_permission(unusable_cache.parent)
+
+    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+
+    assert vectors == [fake_vector("a")]
     assert openai.requests == []
 
 
