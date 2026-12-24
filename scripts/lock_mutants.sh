@@ -15,6 +15,7 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 
 (cd "$repo" && uv sync --locked --quiet)
 
+I=src/permission_aware_rag/__init__.py
 E=src/permission_aware_rag/embeddings.py
 L=src/permission_aware_rag/llm.py
 M=main.py
@@ -32,6 +33,9 @@ mutants=(
     "number-error-code-shown|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|ERROR_CODE_SHAPE.fullmatch(code := str(code))"
     "key-in-log|$E|    body = {\"model\": model|    __import__(\"logging\").getLogger(__name__).warning(api_key)
     body = {\"model\": model"
+    "answer-in-httpx-log|$I|(\"httpx\", \"httpcore.http11\")|(\"httpcore.http11\",)"
+    "answer-in-httpcore-log|$I|(\"httpx\", \"httpcore.http11\")|(\"httpx\",)"
+    "answer-in-log-turned-on-by-name|$I|addFilter(_is_httpcore_send_record)|setLevel(logging.WARNING)"
     "key-on-embed-stdout|$M|write_line(f\"Modell: {EMBEDDING_MODEL}\")|write_line(f\"Modell: {EMBEDDING_MODEL} {api_key}\")"
     "key-on-semantic-stdout|$M|{chunk.chunk_id}  {excerpt}\")|{chunk.chunk_id}  {excerpt} {api_key}\")"
     "key-on-eval-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + openai_key)"

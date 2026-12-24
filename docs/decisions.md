@@ -266,7 +266,7 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Check:** `bash scripts/lock_mutants.sh HEAD` writes one line per mutant and ref and ends with `LOCK HOLDS` or `LOCK WEAK`. A mutant that cannot be applied or does not compile counts as a survivor. A red test run counts as killed only when a test failed on an assert or on `pytest.raises`, according to pytest's JUnit report. Another exception, such as a `TypeError` or an import error, gives `other-failure` and does not count as killed.
 
-**Later:** since 2026-12-23 `tests/test_key_handling.py` runs the same checks of the key against every API client. Every `.py` file directly in the root of the repository or anywhere in `src/permission_aware_rag` that mentions httpx must have its own row in the table `CLIENTS` there, otherwise a test fails. The test does not look in other folders, for example `scripts/`. The lock now also covers that neither the key nor the text of the response shows in a printed traceback when the response has the wrong shape.
+**Later:** since 2026-12-23 `tests/test_key_handling.py` runs the same checks of the key against every API client. Every `.py` file directly in the root of the repository or anywhere in `src/permission_aware_rag` that mentions httpx must have its own row in the table `CLIENTS` there, otherwise a test fails. Since 2026-12-24 `src/permission_aware_rag/__init__.py` is the only exception. The test does not look in other folders, for example `scripts/`. The lock now also covers that neither the key nor the text of the response shows in a printed traceback when the response has the wrong shape.
 
 ## 2026-12-21: The report is in the package
 
@@ -546,3 +546,20 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 Most visible cases without an approved answer never reached Claude. The threshold stopped 14 of the 16. The approved answer in a case with a hidden target document quotes another document, one that the user may see. This is one run, so it does not show how much the shares vary between runs. One case changes the first or the second share by 0.010.
 
 **Check:** `tests/test_eval_command.py` runs both modes with both APIs stubbed. One test quotes every sent chunk and requires the second and third shares to then be the same as in the row for `top_k` 3 and the threshold 0.50 in "Hämtning". `tests/test_evaluation.py` tests the shares and the replacement of sections. The mutants with `eval-answers` in the name, `eval-unreadable-saved-file-exits-zero` and `eval-unsendable-document-exits-zero` in `scripts/lock_mutants.sh` lock the keys and the exit codes.
+
+## 2026-12-24: The log does not repeat what the server answers
+
+**Decision:** `src/permission_aware_rag/__init__.py` puts a filter on the loggers `httpx` and `httpcore.http11`. Only records whose text starts with `send_request_` pass, and they describe the request. No record about the answer passes.
+
+**Why:** a server can repeat the key in its answer. httpx writes the status line at level INFO, for example `HTTP Request: POST https://api.anthropic.com/v1/messages "HTTP/1.1 401 Bad <key>"`. httpcore writes the status line and all headers at level DEBUG, and the text it could not read when a status line, a header or a chunk is broken. That happened in both API clients. The logs of the LLM client are to contain only the status and fixed texts. No command turns the log on, so the key showed only for someone who turned it on in Python.
+
+**Why an allowed form:** a record about the answer that httpcore renames or adds to the logger `httpcore.http11` is dropped too. A list of forbidden records would let it through.
+
+**Behavior change:** httpx's line `HTTP Request: ...` is gone from the log, also for a normal answer, and so are httpcore's lines about the answer. The filter applies to the whole Python process that imports the package.
+
+**Alternatives:**
+- Raise the level of the two loggers to WARNING. Rejected, because the key is back as soon as someone turns the log on by name, with `getLogger("httpx").setLevel(...)` or `dictConfig`.
+- Replace the key in the record. Rejected for the same reason as for `error.code` above: a fragment of the key is not caught.
+- Remove the status text in an httpx transport. Rejected, because httpcore writes its lines before the transport gets the answer.
+
+**Check:** `test_a_key_that_the_server_repeats_outside_the_body_is_not_shown` in `tests/test_key_handling.py` lets httpcore run on a fake network, with the key in five places in the answer, for both clients. Three mutants in `scripts/lock_mutants.sh` lock the two loggers and that the filter holds when the log is turned on by name.

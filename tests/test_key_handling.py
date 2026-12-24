@@ -50,6 +50,16 @@ CLIENTS = {
     ),
 }
 PLACES = ("traceback", "output", "log")
+LENGTH_AND_BODY = "content-length: 2\r\n\r\n{}"
+ANSWERS_WITH_THE_KEY = {
+    "status-line": f"HTTP/1.1 401 {API_KEY}\r\n{LENGTH_AND_BODY}",
+    "header": f"HTTP/1.1 401 X\r\nx-key: {API_KEY}\r\n{LENGTH_AND_BODY}",
+    "broken-status-line": f"HTTP/1.1 abc {API_KEY}\r\n{LENGTH_AND_BODY}",
+    "broken-header": f"HTTP/1.1 401 X\r\n{API_KEY}\r\n{LENGTH_AND_BODY}",
+    "broken-chunk": (
+        f"HTTP/1.1 401 X\r\ntransfer-encoding: chunked\r\n\r\n{API_KEY}\r\n"
+    ),
+}
 
 
 def http(status: int, body: object) -> bytes:
@@ -133,7 +143,8 @@ class Shown:
 def shown(
     caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str],
 ) -> Shown:
-    caplog.set_level(logging.DEBUG)
+    for logger in (None, "httpx", "httpcore.http11"):
+        caplog.set_level(logging.DEBUG, logger)
     return Shown(caplog, capsys)
 
 
@@ -166,6 +177,22 @@ def test_a_failure_shows_neither_the_key_nor_the_body(
     network: Network, shown: Shown, client: Client, status: int, body: object,
 ) -> None:
     network.answers.extend([http(status, body)] * 3)
+
+    with pytest.raises(client.error) as caught:
+        client.call(API_KEY)
+
+    assert "httpcore.http11" in {record.name for record in shown.caplog.records}
+    assert shown.places_with_secrets(caught.value) == set()
+
+
+@pytest.mark.parametrize(
+    "answer", ANSWERS_WITH_THE_KEY.values(), ids=ANSWERS_WITH_THE_KEY,
+)
+@pytest.mark.parametrize("client", CLIENTS.values(), ids=CLIENTS)
+def test_a_key_that_the_server_repeats_outside_the_body_is_not_shown(
+    network: Network, shown: Shown, client: Client, answer: str,
+) -> None:
+    network.answers.extend([answer.encode()] * 3)
 
     with pytest.raises(client.error) as caught:
         client.call(API_KEY)
@@ -221,11 +248,11 @@ def test_a_traceback_is_searched_for_the_key_but_not_its_file_paths(
     assert shown.places_with_secrets(caught.value) == places
 
 
-def test_every_root_or_package_module_that_names_httpx_is_a_client_here() -> None:
+def test_only_the_clients_here_and_the_log_filter_name_httpx() -> None:
     package = ROOT / "src" / "permission_aware_rag"
     modules = [*ROOT.glob("*.py"), *package.rglob("*.py")]
 
-    assert CLIENTS.keys() == {
+    assert CLIENTS.keys() | {"src/permission_aware_rag/__init__.py"} == {
         module.relative_to(ROOT).as_posix()
         for module in modules
         if "httpx" in module.read_text(encoding="utf-8")
