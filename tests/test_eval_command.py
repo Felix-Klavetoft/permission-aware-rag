@@ -208,16 +208,16 @@ def eval_app(tmp_path: Path, run_script: ScriptRunner) -> Iterator[EvalApp]:
     folder = tmp_path / "app"
     (folder / "data").mkdir(parents=True)
     shutil.copy(ROOT / "main.py", folder)
-    saved = tmp_path / "reports" / "eval.md"
+    saved = folder / "reports" / "eval.md"
     saved.parent.mkdir()
     saved.write_text(LAST_SAVED, encoding="utf-8")
     yield EvalApp(folder, saved, run_script)
-    for own_folder in (tmp_path, saved.parent):
+    for own_folder in (folder, saved.parent):
         if own_folder.exists():
             own_folder.chmod(0o700)
 
 
-def test_eval_prints_the_measurement_and_saves_it_in_the_working_directory(
+def test_eval_prints_the_measurement_and_saves_it_in_the_repository(
     openai: FakeOpenAI, eval_app: EvalApp,
 ) -> None:
     eval_app.write_cache()

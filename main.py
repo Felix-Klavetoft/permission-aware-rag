@@ -57,6 +57,7 @@ lazy from permission_aware_rag.retrieval import Index
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
+REPORTS = Path(__file__).parent / "reports"
 
 
 def load_json_file(file_path: str) -> Data | None:
@@ -221,20 +222,19 @@ def _ask(data: Data, username: str, query: str) -> None:
 def _save_report(
     name: str, current_text: Callable[[], str], newline: str | None = None,
 ) -> None:
-    folder = Path("reports")
-    folder.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=folder) as own_folder:
+    REPORTS.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=REPORTS) as own_folder:
         unfinished = Path(own_folder) / name
         written = None
         while written != (text := current_text()):
             unfinished.write_text(text, encoding="utf-8", newline=newline)
             written = text
-        unfinished.replace(folder / name)
+        unfinished.replace(REPORTS / name)
 
 
 def _saved_evaluation_or_exit() -> str:
     try:
-        return Path("reports/eval.md").read_text(encoding="utf-8", newline="")
+        return (REPORTS / "eval.md").read_text(encoding="utf-8", newline="")
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError):
@@ -242,10 +242,9 @@ def _saved_evaluation_or_exit() -> str:
 
 
 def _check_evaluation_can_be_saved_or_exit() -> None:
-    folder = Path("reports")
     try:
-        check_replaceable(folder / "eval.md")
-        with TemporaryDirectory(dir=folder):
+        check_replaceable(REPORTS / "eval.md")
+        with TemporaryDirectory(dir=REPORTS):
             pass
     except OSError:
         _fail("Filen 'reports/eval.md' kunde inte skrivas.")

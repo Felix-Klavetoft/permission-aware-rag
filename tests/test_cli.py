@@ -175,25 +175,22 @@ def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
 
 @pytest.mark.parametrize("suffix", ["", "/", "/."])
 def test_report_matches_the_committed_report(
-    run_script: ScriptRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    suffix: str,
+    run_script: ScriptRunner, repository: Path, suffix: str,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
     result = run_script("main.py", f"{DATA_FILE}{suffix}")
 
     assert result.code == 0
     assert result.out == committed + "\n"
-    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+    assert saved.read_text(encoding="utf-8") == committed
 
 
 def test_a_failed_write_leaves_only_the_last_report(
-    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    saved = tmp_path / "reports" / "report.md"
+    saved = repository / "reports" / "report.md"
     saved.parent.mkdir()
     saved.write_text("förra rapporten", encoding="utf-8")
     fill_the_disk_under_reports(monkeypatch)
@@ -206,9 +203,9 @@ def test_a_failed_write_leaves_only_the_last_report(
 
 
 def test_two_reports_at_the_same_time_both_succeed(
-    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    saved = tmp_path / "reports" / "report.md"
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
     codes: list[int] = []
 
@@ -397,11 +394,9 @@ def test_a_file_the_system_refuses_to_read_exits_with_one(
 
 
 def test_report_is_written_when_stdout_is_closed(
-    run_script: ScriptRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
     with monkeypatch.context() as closed:
@@ -409,7 +404,7 @@ def test_report_is_written_when_stdout_is_closed(
         result = run_script(*MAIN)
 
     assert result.code == 0
-    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+    assert saved.read_text(encoding="utf-8") == committed
 
 
 def test_errors_go_to_stdout_when_stderr_is_closed(
@@ -951,11 +946,9 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     assert result.code == 0
     assert embedded == {repository / ".cache" / "embeddings.json"}
     assert set(cache_paths) == {folder / ".cache" / "embeddings.json"}
-    written = [tmp_path / "reports"] if command in (EVAL, EVAL_ANSWERS) else []
-    assert list(tmp_path.iterdir()) == written
+    assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.xfail(reason="reports/ follows the working directory", strict=True)
 @pytest.mark.usefixtures("openai")
 @pytest.mark.parametrize(
     ("command", "name"),
