@@ -534,7 +534,7 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 
 **Remaining:** a document ID that cannot be encoded stops `eval --answers` only after the request to OpenAI. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
 
-**Later:** since 2026-12-24 such a folder stops both modes before any request, and `eval` leaves the line breaks and the blank lines outside its section as they are. See "`embed` and `eval` check that they can save before the paid calls" below.
+**Later:** since 2026-12-24 a folder `reports` without write permission stops both modes before any request, and `eval` leaves the line breaks and the blank lines outside its section as they are. See "`embed` and `eval` check that they can save before the paid calls" below.
 
 **The run with a stubbed Claude:** on 2026-12-23 `embed`, `eval` and `eval --answers` were run against the real OpenAI in an isolated copy, with Claude stubbed. `eval` gave the same `reports/eval.md` as the one checked in. 100 of the 210 cases went on to the stub, which quoted every chunk it got. The shares were 0.864, 0.864 and 0.897. The last two are the same as in the row for `top_k` 3 and the threshold 0.50. With those vectors the share of answers that quote the target document cannot be higher than 0.864, because the document is sent to Claude only in those cases.
 
@@ -585,7 +585,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 
 **What the check does:** `check_replaceable` in `files.py` makes the folder, makes a temporary file in it and asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder. `embed` also opens `embeddings.json.tmp`, if an interrupted run left one, and `eval` also makes a temporary folder in `reports/`. The two save functions need the same things.
 
-**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. The save then gives a traceback, as before.
+**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. `embed` then gives a traceback, as before. `eval` has printed its shares and gives the short error, see "The reports are saved in the repository" below.
 
 **The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
 
@@ -596,6 +596,16 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - `os.access`. Rejected, because it says no to a file with mode 400, and the save can replace such a file.
 - A real save of the old text before the requests. Rejected, because it replaces the file also in a run that then fails.
 
-**Remaining:** the report still gives a traceback when it cannot save `reports/report.md`. It sends nothing.
-
 **Check:** `test_a_cache_that_cannot_be_saved_stops_embed_before_any_request` in `tests/test_embeddings.py` and `test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request` in `tests/test_eval_command.py` lock the text and that nothing is sent. `test_the_bytes_outside_its_own_section_stay_in_the_saved_file` in `tests/test_eval_command.py` compares the bytes, with LF and with CRLF. The mutant `eval-unwritable-saved-file-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
+
+## 2026-12-24: The reports are saved in the repository
+
+**Decision:** the report and both modes of `eval` save in the folder `reports/` next to `main.py`, whatever folder the program is started from. The cache and `data/eval.json` already followed `main.py`.
+
+**Why:** the path was relative to the working directory. A run from another folder that has a `reports/report.md` or a `reports/eval.md` of its own replaced the first and changed the second, with exit 0 and no message.
+
+**A failed save gives a short error:** if the report cannot be saved, it is still printed on stdout. Then `Filen 'reports/report.md' kunde inte skrivas.` goes to stderr and the exit code is 1. Before, it gave a traceback. The report sends nothing, so it needs no check in advance. `eval` gives the same text for `reports/eval.md` when the save fails after its check, for example when the disk gets full during the run.
+
+**Behavior change:** a run from another folder no longer makes a `reports/` there. The place cannot be chosen.
+
+**Check:** `test_reports_are_saved_in_the_repository_whatever_the_working_directory` and `test_a_report_that_cannot_be_saved_is_printed_and_exits_with_one` in `tests/test_cli.py`. The tests run a copy of `main.py`, so that they do not write in the `reports/` that is checked in. The mutants `reports-in-working-directory` and `failed-save-exits-zero` in `scripts/lock_mutants.sh` lock the place and the exit code.
