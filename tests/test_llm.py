@@ -42,6 +42,7 @@ def answering_network(monkeypatch: pytest.MonkeyPatch) -> None:
         return httpcore.MockStream([head.encode() + body])
 
     monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    monkeypatch.setenv("no_proxy", "*")
 
 
 def hyphenated(headers: dict[str, str]) -> dict[str, str]:
