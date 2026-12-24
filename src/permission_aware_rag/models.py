@@ -2,6 +2,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 MAX_QUESTION_BYTES = 8192
@@ -168,19 +169,25 @@ def _user_from_record(raw: object, position: int) -> User:
     return User(username=username, groups=_groups(record, "groups", where))
 
 
+def _check_usernames_differ(usernames: Iterable[object]) -> None:
+    positions: dict[str, int] = {}
+    for position, username in enumerate(usernames):
+        if not isinstance(username, str):
+            continue
+        first = positions.setdefault(username, position)
+        if first != position:
+            where = f"users[{position}] ({_quoted(username)})"
+            msg = f"{where}: fältet 'username' är samma som i users[{first}]"
+            raise ValueError(msg)
+
+
 def load_users(data: object) -> list[User]:
-    return [
+    users = [
         _user_from_record(record, position)
         for position, record in enumerate(_records(data, "users"))
     ]
-
-
-def _check_groups_can_be_counted(record: Record, key: str, where: str) -> None:
-    try:
-        set(cast("list[object]", record.get(key, [])))
-    except TypeError:
-        msg = f"{where}: fältet '{key}' måste vara en lista med strängar"
-        raise TypeError(msg) from None
+    _check_usernames_differ(user.username for user in users)
+    return users
 
 
 def check_report_data(data: Record) -> None:
@@ -196,14 +203,17 @@ def check_report_data(data: Record) -> None:
             if isinstance(document.get(key), (list, dict)):
                 msg = f"{where}: fältet '{key}' måste vara en sträng"
                 raise TypeError(msg)
-        _check_groups_can_be_counted(document, "allowed_groups", where)
+        _groups(document, "allowed_groups", where)
+    usernames: list[object] = []
     for position, raw in enumerate(_required_list(data, "users")):
         where = f"users[{position}]"
         user = _required_object(raw, f"{where}: posten")
         if "username" not in user:
             msg = f"{where}: fältet 'username' saknas"
             raise ValueError(msg)
-        _check_groups_can_be_counted(user, "groups", where)
+        _groups(user, "groups", where)
+        usernames.append(user["username"])
+    _check_usernames_differ(usernames)
 
 
 def check_question(question: str) -> None:
