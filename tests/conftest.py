@@ -13,6 +13,7 @@ from functools import partial
 from itertools import repeat
 from pathlib import Path
 from typing import IO, Any
+from urllib.request import getproxies_environment
 from uuid import UUID, uuid4
 
 import dotenv
@@ -156,10 +157,11 @@ class FakeAnthropic:
 
 
 @pytest.fixture(autouse=True)
-def without_proxy_and_certificate_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+def without_proxy_and_certificate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.lower().endswith("_proxy") or name in CERTIFICATE_VARIABLES:
             monkeypatch.delenv(name)
+    monkeypatch.setattr("httpx._utils.getproxies", getproxies_environment)
 
 
 def no_sleep(_seconds: float) -> None:
