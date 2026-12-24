@@ -46,12 +46,11 @@ def main() -> None:
     script = Path(sys.argv[1]).absolute()
     sys.argv = sys.argv[1:]
     sys.path.insert(0, str(script.parent))
-    stub_dimensions_at_any_ref = patch(
+    stub_dimensions = patch(
         "permission_aware_rag.embeddings.EMBEDDING_DIMENSIONS",
         len(fake_vector("")),
-        create=True,
     )
-    with stub_dimensions_at_any_ref, patch("httpx.post", post), patch("time.sleep"):
+    with stub_dimensions, patch("httpx.post", post), patch("time.sleep"):
         runpy.run_path(str(script), run_name="__main__")
 
 

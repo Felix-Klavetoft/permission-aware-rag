@@ -31,5 +31,5 @@ def test_the_package_may_not_import_any_root_module() -> None:
     }
 
     assert forbidden == _root_modules(), (
-        "lägg varje rotmodul i kontraktet forbidden i pyproject.toml"
+        "add every root module to the forbidden contract in pyproject.toml"
     )

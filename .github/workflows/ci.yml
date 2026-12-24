@@ -36,8 +36,5 @@ jobs:
         run: uv run pyright
       - name: Import contracts
         run: uv run lint-imports
-      - name: Shell syntax
-        if: runner.os == 'Linux'
-        run: for script in scripts/*.sh; do bash -n "$script"; done
       - name: Tests
         run: uv run pytest

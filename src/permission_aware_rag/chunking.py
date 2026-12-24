@@ -30,8 +30,6 @@ def chunk_document(
         Chunk(
             chunk_id=f"{doc.id}-p{position}-c{index}",
             doc_id=doc.id,
-            title=doc.title,
-            classification=doc.classification,
             allowed_groups=list(doc.allowed_groups),
             index=index,
             text=piece,

@@ -26,8 +26,6 @@ class Document:
 class Chunk:
     chunk_id: str
     doc_id: str
-    title: str
-    classification: str | None
     allowed_groups: list[str]
     index: int
     text: str

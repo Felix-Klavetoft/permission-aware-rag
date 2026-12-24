@@ -103,8 +103,6 @@ def test_chunk_ids_hold_document_position_and_chunk_index() -> None:
     assert chunks[0] == Chunk(
         chunk_id="DOC-012-p11-c0",
         doc_id="DOC-012",
-        title="Titel DOC-012",
-        classification="Internal",
         allowed_groups=["it"],
         index=0,
         text="x" * CHUNK_SIZE,

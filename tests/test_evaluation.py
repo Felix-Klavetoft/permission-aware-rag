@@ -24,8 +24,6 @@ def hit(score: float, chunk_id: str) -> tuple[float, Chunk]:
     chunk = Chunk(
         chunk_id=chunk_id,
         doc_id=chunk_id.split("-p", maxsplit=1)[0],
-        title="Titel",
-        classification="Internal",
         allowed_groups=["it"],
         index=0,
         text=chunk_id,

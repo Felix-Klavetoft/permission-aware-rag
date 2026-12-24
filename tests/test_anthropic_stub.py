@@ -24,7 +24,6 @@ def test_the_two_stubs_together_answer_a_question_without_a_real_key(
     monkeypatch.setattr(sys, "path", [*sys.path])
     monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     monkeypatch.setenv("REQUESTS_FILE", str(requests_file))
-    monkeypatch.delenv("MODEL_TEXT", raising=False)
 
     result = run_script(*STUBBED_ASK, "budget")
 
@@ -90,7 +89,6 @@ def test_the_stub_quotes_the_first_line_that_is_not_blank(
     monkeypatch.setattr(sys, "path", [*sys.path])
     monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     monkeypatch.setenv("REQUESTS_FILE", str(tmp_path / "requests"))
-    monkeypatch.delenv("MODEL_TEXT", raising=False)
     run_script(*STUBBED_MAIN, str(file), "embed")
 
     result = run_script(

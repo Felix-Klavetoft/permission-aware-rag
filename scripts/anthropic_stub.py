@@ -28,9 +28,8 @@ def handle_request(
         log.write(
             f"{request.url} key-unchanged={key_unchanged} chunks={len(chunks)}\n",
         )
-    text = os.environ.get("MODEL_TEXT", quote_each_chunk(chunks))
     body = {
-        "content": [{"type": "text", "text": text}],
+        "content": [{"type": "text", "text": quote_each_chunk(chunks)}],
         "stop_reason": "end_turn",
         "usage": {"input_tokens": 3, "output_tokens": 3},
     }

@@ -23,8 +23,6 @@ def chunk(chunk_id: str, groups: list[str], text: str = "") -> Chunk:
     return Chunk(
         chunk_id=chunk_id,
         doc_id=chunk_id.split("-p", maxsplit=1)[0],
-        title="Titel",
-        classification="Internal",
         allowed_groups=groups,
         index=0,
         text=text or chunk_id,

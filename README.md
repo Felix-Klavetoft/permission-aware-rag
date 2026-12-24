@@ -249,11 +249,6 @@ uv run pytest
 
 `lint-imports` checks the order of the layers in the package. The tests never call OpenAI or Claude, and [`tests/no_network.py`](tests/no_network.py) stops a test that tries to reach another machine. `uvx pre-commit install` adds a hook that looks for secrets before each commit.
 
-Two scripts help with larger changes. Both need bash and work on commits, not on files that you have not committed:
-
-- `bash scripts/equivalence.sh <base> <head>` runs the same commands at two commits, with a stub for OpenAI, and shows every difference in what they print and write.
-- `bash scripts/lock_mutants.sh HEAD` puts one fault at a time into the code and fails if the tests let one through. It covers the API keys, the place of the cache and the reports, the exit codes, and wrong input that must stop before a paid call. It runs the tests once per fault, so it takes a long time.
-
 ## License
 
 permission-aware-rag has the [MIT license](LICENSE).
