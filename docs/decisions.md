@@ -578,7 +578,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 | A `case_id` cannot be encoded | `check_leaks.py` | `FEL ett case_id i data/eval.json har tecken som inte går att skicka` |
 | `ANTHROPIC_API_KEY` has forbidden characters | `ask`, `eval --answers` | `Anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
 | | `check_leaks.py --answers --live` | `FEL anropet till Claude misslyckades: nyckeln är tom eller har otillåtna tecken` |
-| `.env` is a file that cannot be opened or is not UTF-8, or it sets a variable to a value with a NUL character | `embed`, `semantic`, `ask`, `eval` | `Filen '.env' kunde inte läsas.` |
+| `.env` is a file that cannot be opened or is not UTF-8, or it has a NUL character in the name or the value of a variable that it sets | `embed`, `semantic`, `ask`, `eval` | `Filen '.env' kunde inte läsas.` |
 | | `check_leaks.py` | `FEL filen '.env' kunde inte läsas` |
 | `data/documents.json` is missing, cannot be read or is not JSON, or its documents or users are invalid | `check_leaks.py` | `FEL data/documents.json kunde inte läsas: <error>` |
 | Data that the report cannot count | the report | `Rapporten kunde inte skapas: <error>` |
@@ -612,11 +612,14 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - `eval --answers` stopped at a document ID that cannot be encoded only after the request to OpenAI, and also after calls to Claude when an earlier case had support without that ID. When no case had support with that ID, it finished with exit 0.
 - `check_leaks.py` could pass with exit 0 although an ID or a `case_id` could not be encoded, because it did not print it. It could also pass with a character from `\udc80` to `\udcff` in a username, and it printed that character as a single byte.
 - `check_leaks.py` now reads the users with `load_users`, as `main.py` does. A `username` that is `null`, empty or a number stops it, and so does a `groups` that is not a list of strings.
-- The report stops when `documents`, `users`, `groups` or `classifications` is not a list. Before, this input also gave a report, when the groups and the classifications of the documents were strings:
-  - An empty string or object for any of the four.
-  - A string or an object with content for `groups` or `classifications`. The report listed a name from a document as unknown only when the string did not contain it, or when the object did not have it as a key.
-  - Any value for `groups` or `classifications`, when no document had a name to look up.
+- The report stops when `documents`, `users`, `groups` or `classifications` is not a list. Before, this input also gave a report:
+  - An empty string or object for `documents` or `users`.
+  - An object for `groups` or `classifications`. The report listed a group or a classification of a document as unknown when the object did not have it as a key.
+  - A string for `groups` or `classifications`, when the values to look up in it were strings. The report listed a value as unknown when the string did not contain it.
+  - Any value for `groups` or `classifications`, when no document had a value to look up.
 - The report stops when `groups` for a user is `null`, a number, `true` or `false`. Before, it gave a report when there was no document.
+- The report stops when `groups` for a user or `allowed_groups` for a document has a list or an object in it. Before, it gave a report with such a `groups` when there was no document, and with such an `allowed_groups` when there was no user.
+- The report can now be saved when an ID that cannot be encoded is only in the line `Dokumenten kunde inte chunkas: <error>`, because the error escapes it. One such input is the ID `a\ud800b` with `size_kb` that is `null`. Before, it gave a traceback.
 - `ask` and `eval --answers` report a wrong key for Claude before they read the documents, the questions, the cache or `reports/eval.md`. `check_leaks.py --answers --live` reports it before the ordinary check, whose lines it then no longer prints.
 - When the user may see no chunk, the form of `OPENAI_API_KEY` is not checked, because the key is not used. The key must still be there.
 - An error quoted the whole value as it was. With 1,000 line breaks in a username and `groups` that is `null`, `main.py search` wrote 1,001 lines.
@@ -627,7 +630,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - Check the characters in `load_documents` and `load_users`. Rejected, because one hidden document would then stop every user's search.
 - Count the tokens with OpenAI's tokenizer. Rejected, because it is one more dependency, and it only helps for questions with more than 8,192 bytes and at most 8,192 tokens.
 
-**Check:** `scripts/lock_mutants.sh` has a mutant for each kind of error in the table. It also has mutants for a key or a document ID that is checked only after a paid request, for the request when there is nothing to search, for the shortened options and for each place where an error quotes a value. The tests with `before_any_request` in the name in `tests/test_cli.py` and `tests/test_check_leaks.py` lock the text, the exit code and that nothing is sent. `test_an_error_quotes_a_value_on_one_short_line` in `tests/test_models.py` locks how a value is quoted. `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` has no known faults left.
+**Check:** `scripts/lock_mutants.sh` has a mutant for each kind of error in the table. It also has mutants for a key or a document ID that is checked only after a paid request, for the request when there is nothing to search, for the shortened options and for each place where an error quotes a value. The tests with `before_any_request` in the name in `tests/test_cli.py` and `tests/test_check_leaks.py` lock the text, the exit code and that nothing is sent. `test_an_error_quotes_a_value_on_one_short_line` in `tests/test_models.py` locks how a value is quoted. In `tests/test_malformed_input.py`, `test_malformed_input_gives_no_traceback` tries every command with each malformed input, and `test_a_line_break_in_a_name_is_printed_as_its_escape` compares the output of every command with and without line breaks in the names.
 
 ## 2026-12-24: The log does not repeat what the server answers
 
