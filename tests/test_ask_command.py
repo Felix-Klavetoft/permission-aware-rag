@@ -457,6 +457,31 @@ def test_an_input_that_cannot_be_sent_gives_one_fixed_line(
     assert key_fragments_in(result.shown) == []
 
 
+def test_a_visible_document_id_that_cannot_be_sent_stops_before_any_request(
+    ask_app: AskApp,
+) -> None:
+    ask_app.write_documents([DOCUMENTS[0] | {"id": "\ud800"}])
+
+    result = ask_app.run()
+
+    assert (result.code, result.out, result.err) == (1, "", UNSENDABLE)
+    assert (ask_app.openai.requests, ask_app.anthropic.requests) == ([], [])
+
+
+def test_a_hidden_document_id_that_cannot_be_sent_changes_nothing(
+    ask_app: AskApp,
+) -> None:
+    ask_app.write_documents([DOCUMENTS[0], DOCUMENTS[3] | {"id": "\ud800"}])
+
+    result = ask_app.run()
+
+    assert (result.code, result.out, result.err) == (
+        0,
+        f"{VACATION} [{VACATION_ID}]\nTokens: 11 in, 7 ut\n",
+        "",
+    )
+
+
 def test_a_failed_call_to_claude_exits_with_one_and_a_short_error(
     ask_app: AskApp,
 ) -> None:

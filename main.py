@@ -47,6 +47,7 @@ from permission_aware_rag.retrieval import (
     index_for_user,
     search_for_user,
     semantic_search,
+    visible_chunks,
 )
 lazy from permission_aware_rag.answer import Answer
 lazy from permission_aware_rag.embeddings import Cache, Vector
@@ -191,6 +192,8 @@ def _ask(data: Data, username: str, query: str) -> None:
     anthropic_key = _api_key_or_exit("ANTHROPIC_API_KEY")
     chunks = _chunks_or_exit(data)
     try:
+        for chunk in visible_chunks(chunks, groups):
+            chunk.chunk_id.encode()
         index, query_vector = _index_and_query_vector_or_exit(
             chunks, groups, query, openai_key,
         )

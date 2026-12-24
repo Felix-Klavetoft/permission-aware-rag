@@ -121,9 +121,9 @@ mutants=(
     anthropic_key = _api_key_or_exit(\"OPENAI_API_KEY\")
     chunks"
     "ask-cache-in-working-directory|$M|    try:
-        index, query_vector = _index|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
+        for chunk|    globals()[\"CACHE_PATH\"] = Path(\".cache/embeddings.json\")
     try:
-        index, query_vector = _index"
+        for chunk"
     "ask-missing-key-exits-zero|$M|    anthropic_key = _api_key_or_exit(\"ANTHROPIC_API_KEY\")
     chunks|    load_dotenv()
     if not os.environ.get(\"ANTHROPIC_API_KEY\"):
@@ -133,14 +133,14 @@ mutants=(
     chunks"
     "ask-chunk-failure-exits-zero|$M|    chunks = _chunks_or_exit(data)
     try:
-        index|    try:
+        for chunk|    try:
         chunks = chunk_all(load_documents(data))
     except (ValueError, TypeError):
         sys.exit(0)
     try:
-        index"
+        for chunk"
     "ask-missing-vectors-exits-zero|$M|    try:
-        index, query_vector = _index|    try:
+        for chunk|    try:
         index_for_user(chunks, groups, load_cache(CACHE_PATH))
     except MissingVectorsError as error:
         write_line(str(error), sys.stderr)
@@ -148,7 +148,7 @@ mutants=(
     except UnicodeEncodeError:
         pass
     try:
-        index, query_vector = _index"
+        for chunk"
     "ask-unsendable-input-exits-zero|$M|        _fail(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\")|        write_line(\"Nyckeln, frågan eller ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
     "ask-no-support-exits-one|$M|        write_line(\"Inget underlag för frågan\")
