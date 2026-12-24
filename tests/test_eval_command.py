@@ -5,9 +5,9 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 lazy from collections.abc import Callable, Iterator
-lazy from pathlib import Path
 
 import httpx
 import pytest
@@ -438,7 +438,6 @@ def leave_no_way_to_make_reports(saved: Path) -> None:
     take_write_permission(saved.parent.parent)
 
 
-@pytest.mark.xfail(reason="no check yet", raises=OSError, strict=True)
 @in_both_modes
 @pytest.mark.parametrize(
     "spoil",
@@ -465,7 +464,6 @@ def test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request(
     assert (openai.requests, anthropic.requests) == ([], [])
 
 
-@pytest.mark.xfail(reason="no check yet", raises=PermissionError, strict=True)
 @in_both_modes
 def test_a_measurement_the_system_refuses_to_replace_stops_eval_before_any_request(
     openai: FakeOpenAI,
@@ -484,6 +482,30 @@ def test_a_measurement_the_system_refuses_to_replace_stops_eval_before_any_reque
     assert (openai.requests, anthropic.requests) == ([], [])
     assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+@in_both_modes
+def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    mkdir = os.mkdir
+
+    def refuse(path: str, mode: int = 0o777) -> None:
+        if eval_app.saved.parent in Path(path).absolute().parents:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        mkdir(path, mode)
+
+    monkeypatch.setattr(os, "mkdir", refuse)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
 
 
 @pytest.mark.xfail(reason="other text changes", raises=AssertionError, strict=True)

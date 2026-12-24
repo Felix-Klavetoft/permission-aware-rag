@@ -180,6 +180,8 @@ mutants=(
     searches"
     "eval-unreadable-saved-file-exits-zero|$M|        _fail(\"Filen 'reports/eval.md' kunde inte läsas.\")|        write_line(\"Filen 'reports/eval.md' kunde inte läsas.\", sys.stderr)
         sys.exit(0)"
+    "eval-unwritable-saved-file-exits-zero|$M|        _fail(\"Filen 'reports/eval.md' kunde inte skrivas.\")|        write_line(\"Filen 'reports/eval.md' kunde inte skrivas.\", sys.stderr)
+        sys.exit(0)"
     "eval-unsendable-document-exits-zero|$M|        _fail(\"Ett dokument har tecken som inte går att skicka\")|        write_line(\"Ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
     "eval-answers-key-on-stdout|$M|    write_line(with_section(\"\", section))|    write_line(with_section(\"\", section) + (anthropic_key or \"\"))"

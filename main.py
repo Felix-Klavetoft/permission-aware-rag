@@ -34,6 +34,7 @@ from permission_aware_rag.evaluation import (
     may_see_target,
     with_section,
 )
+from permission_aware_rag.files import check_replaceable
 from permission_aware_rag.llm import LLMError
 from permission_aware_rag.models import (
     EvalCasesError,
@@ -238,6 +239,16 @@ def _saved_evaluation_or_exit() -> str:
         _fail("Filen 'reports/eval.md' kunde inte läsas.")
 
 
+def _check_evaluation_can_be_saved_or_exit() -> None:
+    folder = Path("reports")
+    try:
+        check_replaceable(folder / "eval.md")
+        with TemporaryDirectory(dir=folder):
+            pass
+    except OSError:
+        _fail("Filen 'reports/eval.md' kunde inte skrivas.")
+
+
 def _eval_cases_or_exit(
     documents: list[Document], groups_per_user: list[list[str]],
 ) -> list[EvalCase]:
@@ -289,6 +300,7 @@ def _eval(data: Data, *, answers: bool) -> None:
     try:
         cache = load_cache(CACHE_PATH)
         indexes = [_index_or_exit(chunks, groups, cache) for groups in groups_per_user]
+        _check_evaluation_can_be_saved_or_exit()
         query_vectors, _tokens = embed_texts(
             [case.query for case in cases], openai_key,
         )
