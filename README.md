@@ -38,6 +38,13 @@ $ uv run python main.py data/documents.json search --user ny.anstalld --query bu
 
 The filter is `visible_chunks` in [`retrieval.py`](src/permission_aware_rag/retrieval.py). Text search and vector search both start with it.
 
+## What a user can tell about hidden documents
+
+`search`, `semantic`, and `ask` do not print the title or the text of a hidden document. A user can still tell that hidden documents exist:
+
+- **The IDs have gaps.** The numbers in `DOC-001` and `DOC-003`, and the `p` part of a chunk ID, skip the hidden documents. `search --user ny.anstalld --query NV-` gives 13 hits, and the highest position is 29. Positions count from 0, so 17 of those 30 documents are hidden.
+- **An error can name a hidden document.** If a document in the data file is malformed, the command stops with its position and, if it has one, its ID, also when the user may not see it. The message is meant for the person who runs the demo.
+
 ## Install
 
 You need git and [uv](https://docs.astral.sh/uv/). uv downloads Python 3.15 if you do not have it.
@@ -93,6 +100,8 @@ uv run python main.py data/documents.json
 ```
 
 The report lists documents that are shared too widely, classifications that are missing or unknown, empty access lists, unknown groups, duplicate IDs, and invalid dates. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The demo data has such faults, and they are meant to stay.
+
+The report is for the person who runs the demo. It also names documents that no user may see, such as DOC-019 and DOC-027.
 
 ### Search for a text
 
@@ -165,6 +174,8 @@ The second does the same first. If all is well, it asks Claude about documents t
 A leak is a chunk ID or a marker of a hidden document in Claude's answer. Each document in the demo data has its own marker, `NV-01` to `NV-30`.
 
 Both commands exit with 0 only when every check passes.
+
+`check_leaks.py` tests the functions in the package and does not run `main.py`. It does not notice a fault in `main.py` itself. It also does not notice a filter that runs after the ranking, which gives fewer hits but no hidden text. [`tests/test_retrieval.py`](tests/test_retrieval.py), [`tests/test_ask_command.py`](tests/test_ask_command.py), and [`tests/test_cli.py`](tests/test_cli.py) test for those faults.
 
 ## Measured results
 
