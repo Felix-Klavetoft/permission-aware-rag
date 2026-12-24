@@ -15,6 +15,7 @@ from pydantic import (
     BaseModel,
     FailFast,
     StrictFloat,
+    StrictInt,
     TypeAdapter,
     ValidationError,
 )
@@ -62,7 +63,7 @@ RankableVector = Annotated[
 
 
 class EmbeddingItem(BaseModel):
-    index: int
+    index: StrictInt
     embedding: RankableVector
 
 
