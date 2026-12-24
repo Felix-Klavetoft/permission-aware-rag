@@ -97,7 +97,7 @@ Antal dokument: 1
 - Inga
 
 ## Datum saknas eller är ogiltigt
-- Inga: saknas
+- Inga
 
 ## Chunkning
 Antal chunkar: 1

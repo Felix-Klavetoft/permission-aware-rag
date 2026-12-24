@@ -234,10 +234,13 @@ def _quality_lines(data: Data, documents: list[RawDocument]) -> list[str]:
     invalid_dates = find_invalid_dates(documents)
     lines.append("")
     lines.append("## Datum saknas eller är ogiltigt")
-    lines.extend(
-        f"- {doc_id}: {value if value is not None else 'saknas'}"
-        for doc_id, value in invalid_dates or [("Inga", None)]
-    )
+    if invalid_dates:
+        lines.extend(
+            f"- {doc_id}: {value if value is not None else 'saknas'}"
+            for doc_id, value in invalid_dates
+        )
+    else:
+        lines.append("- Inga")
     return lines
 
 
