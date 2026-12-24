@@ -26,8 +26,8 @@ from tests.conftest import (
     overlap_the_next_save_under_reports,
     quote_the_first_chunk,
     refuse_to_replace,
+    remove_write_permission,
     sent_parts,
-    take_write_permission,
     text_block,
 )
 lazy from tests.conftest import FakeAnthropic, FakeOpenAI, Run, ScriptRunner
@@ -429,13 +429,13 @@ def link_reports_to_a_missing_folder(saved: Path) -> None:
     saved.parent.symlink_to(missing, target_is_directory=True)
 
 
-def take_write_permission_from_reports(saved: Path) -> None:
-    take_write_permission(saved.parent)
+def remove_write_permission_from_reports(saved: Path) -> None:
+    remove_write_permission(saved.parent)
 
 
 def leave_no_way_to_make_reports(saved: Path) -> None:
     shutil.rmtree(saved.parent)
-    take_write_permission(saved.parent.parent)
+    remove_write_permission(saved.parent.parent)
 
 
 @in_both_modes
@@ -443,7 +443,7 @@ def leave_no_way_to_make_reports(saved: Path) -> None:
     "spoil",
     [
         link_reports_to_a_missing_folder,
-        take_write_permission_from_reports,
+        remove_write_permission_from_reports,
         leave_no_way_to_make_reports,
     ],
 )

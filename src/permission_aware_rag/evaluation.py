@@ -10,6 +10,9 @@ lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 
 TITLE = "# Mätning"
 LINE_BREAK = re.compile(r"\r\n?|\n")
+LINE_START = r"(?<![^\r\n])"
+LINE_END = r"(?![^\r\n])"
+NEXT_LINE_WITH_TEXT = r"\s*[\r\n](?!##? )[^\r\n]*\S[^\r\n]*"
 TOP_KS = (1, 3, 5)
 THRESHOLDS = (0.40, 0.45, 0.50, 0.55, 0.60)
 
@@ -220,13 +223,12 @@ def build_answer_section(
 
 
 def with_section(saved: str, section: str, line_break_if_none: str = "\n") -> str:
-    line_break = next(iter(LINE_BREAK.findall(saved)), line_break_if_none)
+    first_break = LINE_BREAK.search(saved)
+    line_break = first_break[0] if first_break else line_break_if_none
     new_section = section.replace("\n", line_break)
     heading = re.escape(section.partition("\n")[0])
     saved_section = re.search(
-        rf"(?<![^\r\n]){heading}(?![^\r\n])"
-        r"(?:\s*[\r\n](?!##? )[^\r\n]*\S[^\r\n]*)*",
-        saved,
+        rf"{LINE_START}{heading}{LINE_END}(?:{NEXT_LINE_WITH_TEXT})*", saved,
     )
     if saved_section:
         before, after = saved[: saved_section.start()], saved[saved_section.end() :]
@@ -234,7 +236,7 @@ def with_section(saved: str, section: str, line_break_if_none: str = "\n") -> st
     else:
         content = saved.rstrip("\r\n")
         last_breaks = LINE_BREAK.findall(saved.removeprefix(content))
-        missing_breaks = 2 - len(last_breaks) if content else 0
+        missing_breaks = max(0, 2 - len(last_breaks)) if content else 0
         text = f"{saved}{line_break * missing_breaks}{new_section}"
     if text.lstrip("\r\n").startswith("## "):
         return f"{TITLE}{line_break * 2}{text}"

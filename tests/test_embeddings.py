@@ -29,7 +29,7 @@ from tests.conftest import (
     fake_vector,
     key_fragments_in,
     refuse_to_replace,
-    take_write_permission,
+    remove_write_permission,
 )
 
 VECTOR = [1.0] * 1536
@@ -294,7 +294,7 @@ def test_a_folder_as_cache_stops_embed_before_any_request(
 
 
 @pytest.fixture
-def unusable_cache(tmp_path: Path) -> Iterator[Path]:
+def cache_in_own_home(tmp_path: Path) -> Iterator[Path]:
     home = tmp_path / "home"
     home.mkdir()
     yield home / ".cache" / "embeddings.json"
@@ -310,11 +310,11 @@ def link_to_a_missing_folder(cache: Path) -> None:
 
 def folder_without_write_permission(cache: Path) -> None:
     cache.parent.mkdir()
-    take_write_permission(cache.parent)
+    remove_write_permission(cache.parent)
 
 
 def folder_that_cannot_be_made(cache: Path) -> None:
-    take_write_permission(cache.parent.parent)
+    remove_write_permission(cache.parent.parent)
 
 
 def folder_as_the_unfinished_file(cache: Path) -> None:
@@ -325,7 +325,7 @@ def unfinished_file_without_write_permission(cache: Path) -> None:
     cache.parent.mkdir()
     unfinished = cache.with_name("embeddings.json.tmp")
     unfinished.touch()
-    take_write_permission(unfinished)
+    remove_write_permission(unfinished)
 
 
 @pytest.mark.parametrize(
@@ -339,14 +339,14 @@ def unfinished_file_without_write_permission(cache: Path) -> None:
     ],
 )
 def test_a_cache_that_cannot_be_saved_stops_embed_before_any_request(
-    openai: FakeOpenAI, unusable_cache: Path, spoil: Callable[[Path], None],
+    openai: FakeOpenAI, cache_in_own_home: Path, spoil: Callable[[Path], None],
 ) -> None:
-    spoil(unusable_cache)
+    spoil(cache_in_own_home)
 
     with pytest.raises(EmbeddingError) as caught:
-        embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+        embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
 
-    assert str(caught.value) == f"cachen '{unusable_cache}' kunde inte skrivas"
+    assert str(caught.value) == f"cachen '{cache_in_own_home}' kunde inte skrivas"
     assert openai.requests == []
 
 
@@ -367,13 +367,13 @@ def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
 
 
 def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(
-    openai: FakeOpenAI, unusable_cache: Path,
+    openai: FakeOpenAI, cache_in_own_home: Path,
 ) -> None:
-    embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+    embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
     openai.requests.clear()
-    take_write_permission(unusable_cache.parent)
+    remove_write_permission(cache_in_own_home.parent)
 
-    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=unusable_cache)
+    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
 
     assert vectors == [fake_vector("a")]
     assert openai.requests == []
