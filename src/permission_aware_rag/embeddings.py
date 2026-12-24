@@ -122,6 +122,9 @@ def _parse_vectors(
         msg = f"fick {len(parsed.data)} vektorer för {len(texts)} texter"
         raise EmbeddingError(msg)
     items = sorted(parsed.data, key=lambda item: item.index)
+    if [item.index for item in items] != list(range(len(texts))):
+        msg = f"status {status}, svaret hade dubbla eller saknade index"
+        raise EmbeddingError(msg)
     vectors = [item.embedding for item in items]
     return vectors, parsed.usage.total_tokens
 

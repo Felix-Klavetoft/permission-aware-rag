@@ -46,6 +46,12 @@ def answer_with(*vectors: Sequence[object]) -> dict[str, object]:
     return {"data": data, "usage": {"prompt_tokens": 3, "total_tokens": 3}}
 
 
+def answer_with_indexes(*indexes: int) -> httpx.Response:
+    data = [{"index": index, "embedding": FAKE_ONES} for index in indexes]
+    usage = {"prompt_tokens": 3, "total_tokens": 3}
+    return httpx.Response(200, json={"data": data, "usage": usage})
+
+
 def test_sends_model_texts_and_key(openai: FakeOpenAI) -> None:
     embed_texts(("a", "b"), API_KEY)
 
@@ -72,6 +78,13 @@ def test_returns_vectors_in_input_order_and_tokens(openai: FakeOpenAI) -> None:
     ("response", "message"),
     [
         (embedding_response(["a"]), "fick 1 vektorer för 2 texter"),
+        *[
+            (
+                answer_with_indexes(*indexes),
+                "status 200, svaret hade dubbla eller saknade index",
+            )
+            for indexes in [(0, 0), (1, 1), (1, 2), (0, 2), (-1, 0)]
+        ],
         (httpx.Response(200, content=b"<html>"), "status 200, svaret var inte JSON"),
         (
             httpx.Response(200, json={"data": API_KEY}),
@@ -321,6 +334,20 @@ def test_embed_with_cache_keeps_paid_batches_when_a_later_batch_fails(
 
     with pytest.raises(EmbeddingError):
         embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=2)
+
+    assert set(load_cache(path)) == {cache_key("a"), cache_key("b")}
+
+
+def test_embed_with_cache_saves_nothing_from_an_answer_with_wrong_indexes(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache.json"
+    openai.responses.extend(
+        [embedding_response(["a", "b"]), answer_with_indexes(1, 2)],
+    )
+
+    with pytest.raises(EmbeddingError):
+        embed_with_cache(["a", "b", "c", "d"], API_KEY, cache_path=path, batch_size=2)
 
     assert set(load_cache(path)) == {cache_key("a"), cache_key("b")}
 
