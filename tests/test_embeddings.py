@@ -35,6 +35,7 @@ from tests.conftest import (
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
+    let_another_run_take_the_first_name,
     look_at,
     make_draws_repeat_one_name,
     overlap_the_next_saves,
@@ -522,6 +523,18 @@ def test_embed_leaves_a_file_that_was_there(
     del after["v"]
     assert after == before
     assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+def test_a_save_leaves_a_file_that_another_run_makes_right_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    notes = let_another_run_take_the_first_name(monkeypatch, "open")
+
+    save_cache(path, {"a": VECTOR})
+
+    assert load_cache(path) == {"a": VECTOR}
+    assert [note.read_text(encoding="utf-8") for note in notes] == ["a note"]
 
 
 @pytest.mark.parametrize("other_saves_at", [1, 2], ids=["check", "save"])

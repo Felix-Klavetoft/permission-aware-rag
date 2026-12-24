@@ -26,6 +26,7 @@ from tests.conftest import (
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
+    let_another_run_take_the_first_name,
     look_at,
     make_draws_repeat_one_name,
     no_write_permission_in_new_folders,
@@ -628,8 +629,7 @@ def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    note = make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=2)
-    note.write_text("a note", encoding="utf-8")
+    notes = let_another_run_take_the_first_name(monkeypatch, "touch")
 
     def no_hard_links(_self: Path, _target: Path) -> None:
         raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
@@ -639,8 +639,8 @@ def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
     result = eval_app.run(USERS, CASES, *options)
 
     assert (result.code, result.err) == (0, "")
-    assert note.read_text(encoding="utf-8") == "a note"
-    assert set(eval_app.saved.parent.iterdir()) == {eval_app.saved, note}
+    assert [note.read_text(encoding="utf-8") for note in notes] == ["a note"]
+    assert set(eval_app.saved.parent.iterdir()) == {eval_app.saved, *notes}
 
 
 @in_both_modes

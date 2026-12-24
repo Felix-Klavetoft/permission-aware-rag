@@ -315,6 +315,24 @@ def make_draws_repeat_one_name(
     return path.with_name(f"{path.name}.abc")
 
 
+def let_another_run_take_the_first_name(
+    monkeypatch: pytest.MonkeyPatch, method: str,
+) -> list[Path]:
+    make = getattr(Path, method)
+    notes: list[Path] = []
+
+    def make_after_the_other_run(
+        self: Path, *args: object, **kwargs: object,
+    ) -> object:
+        if not notes:
+            notes.append(self)
+            self.write_text("a note", encoding="utf-8")
+        return make(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, make_after_the_other_run)
+    return notes
+
+
 @pytest.fixture
 def cache_file(tmp_path: Path) -> Path:
     return tmp_path / "cache" / "embeddings.json"
