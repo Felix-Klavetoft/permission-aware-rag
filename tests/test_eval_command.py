@@ -565,6 +565,8 @@ def test_the_check_of_eval_leaves_a_file_that_was_there(
     eval_app.write_cache()
     openai.responses.append(question_vectors())
     digits = draw_the_same_digits_each_time(monkeypatch)
+    someone_elses = eval_app.folder / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
     occupy(eval_app.saved.with_name(digits[: len(eval_app.saved.name)]))
     before = look_at(eval_app.saved.parent)
 
@@ -574,6 +576,7 @@ def test_the_check_of_eval_leaves_a_file_that_was_there(
     assert section_in(result.out) in eval_app.saved.read_text(encoding="utf-8")
     after = look_at(eval_app.saved.parent)
     assert after | {"eval.md": before["eval.md"]} == before
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
 
 
 @in_both_modes
