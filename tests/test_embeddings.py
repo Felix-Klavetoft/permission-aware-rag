@@ -4,6 +4,7 @@ import json
 import math
 import os
 import tempfile
+from itertools import count
 from pathlib import Path
 lazy from collections.abc import Callable, Iterator, Sequence
 
@@ -519,6 +520,31 @@ def test_embed_leaves_every_file_that_was_there(
     del after["v"]
     assert after == before
     assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@pytest.mark.xfail(
+    strict=True, reason="the unfinished cache can have the name of another cache",
+)
+@pytest.mark.parametrize("other_saves_at", [1, 2], ids=["check", "save"])
+@pytest.mark.usefixtures("openai")
+def test_embed_leaves_the_caches_that_other_runs_save_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other_saves_at: int,
+) -> None:
+    others = {name: {name: FAKE_ONES} for name in "0123456789abcdef"}
+    writes = count(1)
+
+    def let_the_others_save() -> None:
+        if next(writes) == other_saves_at:
+            for name, cache in others.items():
+                save_cache(tmp_path / name, cache)
+
+    watch_the_writes(monkeypatch, tmp_path, let_the_others_save)
+
+    embed_with_cache(["a"], API_KEY, cache_path=tmp_path / "v")
+
+    own = {"v": {cache_key("a"): fake_vector("a")}}
+    saved = {path.name: load_cache(path) for path in tmp_path.iterdir()}
+    assert saved == others | own
 
 
 def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> None:
