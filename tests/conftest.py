@@ -301,7 +301,7 @@ def look_at(folder: Path) -> dict[str, tuple[int, ...]]:
     }
 
 
-def draw_one_name_in_a_row(
+def make_draws_repeat_one_name(
     monkeypatch: pytest.MonkeyPatch, path: Path, times: int,
 ) -> Path:
     drawn = UUID("abc1234b-cd34-41fd-b10a-46b38e3045f1")

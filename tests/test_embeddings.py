@@ -29,7 +29,6 @@ from tests.conftest import (
     NESTED_LISTS,
     OCCUPANTS,
     FakeOpenAI,
-    draw_one_name_in_a_row,
     embedding_response,
     fake_vector,
     fill_the_disk,
@@ -37,6 +36,7 @@ from tests.conftest import (
     hide_attributes_of_folders,
     key_fragments_in,
     look_at,
+    make_draws_repeat_one_name,
     overlap_the_next_saves,
     refuse_to_replace,
     remove_write_permission,
@@ -501,7 +501,7 @@ def test_two_saves_at_the_same_time_both_succeed(
 
 
 @pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
-def test_embed_leaves_every_file_that_was_there(
+def test_embed_leaves_a_file_that_was_there(
     openai: FakeOpenAI,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -511,7 +511,7 @@ def test_embed_leaves_every_file_that_was_there(
     folder.mkdir()
     someone_elses = tmp_path / "someone-elses"
     someone_elses.write_text("a note", encoding="utf-8")
-    occupy(draw_one_name_in_a_row(monkeypatch, folder / "v", times=1))
+    occupy(make_draws_repeat_one_name(monkeypatch, folder / "v", times=1))
     before = look_at(folder)
 
     embed_with_cache(["a", "b"], API_KEY, cache_path=folder / "v", batch_size=1)

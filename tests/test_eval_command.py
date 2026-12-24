@@ -21,13 +21,13 @@ from tests.conftest import (
     OCCUPANTS,
     ROOT,
     answered,
-    draw_one_name_in_a_row,
     excerpts_text,
     fill_the_disk,
     folder_that_puts_a_file_at_the_path_limit,
     hide_attributes_of_folders,
     key_fragments_in,
     look_at,
+    make_draws_repeat_one_name,
     no_write_permission_in_new_folders,
     overlap_the_next_saves,
     quote_the_first_chunk,
@@ -588,7 +588,7 @@ def test_the_check_of_eval_leaves_a_file_that_was_there(
     openai.responses.append(question_vectors())
     someone_elses = eval_app.folder / "someone-elses"
     someone_elses.write_text("a note", encoding="utf-8")
-    occupy(draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=1))
+    occupy(make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=1))
     before = look_at(eval_app.saved.parent)
 
     result = eval_app.run(USERS, CASES, *options)
@@ -609,7 +609,7 @@ def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
     options: list[str],
 ) -> None:
     eval_app.write_cache()
-    note = draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=100)
+    note = make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=100)
     note.write_text("a note", encoding="utf-8")
 
     result = eval_app.run(USERS, CASES, *options)
@@ -628,7 +628,7 @@ def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    note = draw_one_name_in_a_row(monkeypatch, eval_app.saved, times=2)
+    note = make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=2)
     note.write_text("a note", encoding="utf-8")
 
     def no_hard_links(_self: Path, _target: Path) -> None:
