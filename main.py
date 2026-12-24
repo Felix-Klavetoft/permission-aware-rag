@@ -36,9 +36,9 @@ from permission_aware_rag.evaluation import (
     with_section,
 )
 from permission_aware_rag.files import (
+    check_a_file_can_be_added_beside,
+    check_can_be_replaced,
     make_folder_if_missing,
-    replace_with_itself,
-    try_to_move_beside,
 )
 from permission_aware_rag.llm import LLMError, check_key
 from permission_aware_rag.models import (
@@ -289,8 +289,8 @@ def _check_evaluation_can_be_saved_or_exit() -> None:
     path = REPORTS / "eval.md"
     try:
         with _unfinished_report(path, lambda: "") as unfinished:
-            try_to_move_beside(path, unfinished)
-            replace_with_itself(path)
+            check_a_file_can_be_added_beside(path, unfinished)
+            check_can_be_replaced(path)
     except OSError:
         _fail("Filen 'reports/eval.md' kunde inte skrivas.")
 

@@ -22,9 +22,9 @@ from pydantic import (
 
 from permission_aware_rag.console import write_line
 from permission_aware_rag.files import (
+    check_can_be_replaced,
     make_folder_if_missing,
     make_new_file_beside,
-    replace_with_itself,
 )
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -225,7 +225,7 @@ def _unfinished_cache(path: Path, cache: Cache) -> Generator[Path]:
 
 def check_cache_can_be_saved(path: Path) -> None:
     with _saving(path), _unfinished_cache(path, {}) as unfinished:
-        replace_with_itself(path)
+        check_can_be_replaced(path)
         unfinished.unlink()
 
 

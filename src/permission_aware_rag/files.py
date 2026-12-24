@@ -20,7 +20,7 @@ def make_new_file_beside[T](path: Path, make: Callable[[Path], T]) -> tuple[Path
     raise FileExistsError(path)
 
 
-def try_to_move_beside(path: Path, unfinished: Path) -> None:
+def check_a_file_can_be_added_beside(path: Path, unfinished: Path) -> None:
     try:
         trial, _ = make_new_file_beside(path, lambda new: new.hardlink_to(unfinished))
     except OSError:
@@ -28,6 +28,6 @@ def try_to_move_beside(path: Path, unfinished: Path) -> None:
     trial.unlink()
 
 
-def replace_with_itself(path: Path) -> None:
+def check_can_be_replaced(path: Path) -> None:
     with suppress(FileNotFoundError):
         path.replace(path)
