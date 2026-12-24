@@ -176,7 +176,7 @@ def _semantic(data: Data, username: str, query: str, top_k: int) -> None:
     for score, chunk in results:
         excerpt = " ".join(chunk.text.split())[:80]
         write_line(f"{score:.3f}  {chunk.chunk_id}  {excerpt}")
-    write_line(f"{len(results)} träffar")
+    write_line(f"{len(results)} {'träff' if len(results) == 1 else 'träffar'}")
 
 
 def _answer_or_exit(query: str, support: list[Chunk], api_key: str) -> Answer:

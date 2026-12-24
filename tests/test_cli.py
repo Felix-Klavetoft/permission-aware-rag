@@ -595,18 +595,22 @@ def test_semantic_rejects_top_k_below_one(run_script: ScriptRunner, top_k: str) 
 
 
 @pytest.mark.usefixtures("filled_cache")
-@pytest.mark.parametrize(("top_k", "hits"), [([], 5), (["--top-k", "1"], 1)])
+@pytest.mark.parametrize(
+    ("top_k", "hits", "last_line"),
+    [([], 5, "5 träffar"), (["--top-k", "1"], 1, "1 träff")],
+)
 def test_semantic_shows_top_k_hits_and_five_by_default(
     run_script: ScriptRunner,
     top_k: list[str],
     hits: int,
+    last_line: str,
 ) -> None:
     result = run_script(*SEMANTIC, *top_k)
 
     lines = result.out.splitlines()
     assert (result.code, result.err) == (0, "")
     assert len(lines) == hits + 1
-    assert lines[-1] == f"{hits} träffar"
+    assert lines[-1] == last_line
 
 
 @pytest.mark.parametrize(
