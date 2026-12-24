@@ -518,6 +518,28 @@ def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
 
 
 @in_both_modes
+def test_a_folder_that_takes_folders_but_no_files_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+
+    def refuse(_self: Path, *_args: object, **_options: object) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(Path, "hardlink_to", refuse)
+    monkeypatch.setattr(Path, "touch", refuse)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
 def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
     openai: FakeOpenAI,
     anthropic: FakeAnthropic,

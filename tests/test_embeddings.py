@@ -534,10 +534,11 @@ def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> 
     assert [path for path in paths if load_cache(path) != {"a": VECTOR}] == []
 
 
+@pytest.mark.parametrize("name", ["a", "A"])
 def test_an_unfinished_cache_never_has_the_name_of_the_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str,
 ) -> None:
-    path = tmp_path / "a"
+    path = tmp_path / name
     seen: list[bool] = []
     watch_the_writes(monkeypatch, tmp_path, lambda: seen.append(path.exists()))
 
