@@ -475,6 +475,8 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 
 **Later:** since 2026-12-24 those crashes are fixed and the list of known faults is removed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
 
+**Later:** since 2026-12-24 `load_users` and the report also stop when two users have the same `username`, for example with `users[7] (ny.anstalld): fältet 'username' är samma som i users[5]`. Before, `search`, `semantic` and `ask` used the first of the two, while the report, `eval` and `check_leaks.py` counted both.
+
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
 
 ## 2026-12-23: The leak check tests the answers from Claude
@@ -631,6 +633,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
   - Any value for `groups` or `classifications`, when no document had a value to look up.
 - The report stops when `groups` for a user is `null`, a number, `true` or `false`. Before, it gave a report when there was no document.
 - The report stops when `groups` for a user or `allowed_groups` for a document has a list or an object in it. Before, it gave a report with such a `groups` when there was no document, and with such an `allowed_groups` when there was no user.
+- The report also stops when either field is a string, an object, or a list with a number in it, as `search` does. Before, it read the string `"hr"` as the groups `h` and `r`, used the keys of an object as groups, and listed a number in `allowed_groups` as an unknown group. A field that is missing or is an empty list still gives a report. It lists such a document under `Tom behörighetslista`.
 - The report can now be saved when an ID that cannot be encoded is only in the line `Dokumenten kunde inte chunkas: <error>`, because the error escapes it. One such input is the ID `a\ud800b` with `size_kb` that is `null`. Before, it gave a traceback.
 - `ask` and `eval --answers` report a wrong key for Claude before they read the documents, the questions, the cache or `reports/eval.md`. `check_leaks.py --answers --live` reports it before the ordinary check, whose lines it then no longer prints.
 - When the user may see no chunk, the form of `OPENAI_API_KEY` is not checked, because the key is not used. The key must still be there.
