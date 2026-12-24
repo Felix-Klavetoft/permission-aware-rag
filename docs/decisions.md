@@ -154,7 +154,7 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 - httpx reads the settings for proxy and certificates in every call, before it sends anything. Some values it cannot use, such as `HTTPS_PROXY=http://127.0.0.1:bad`, `HTTPS_PROXY=socks5://127.0.0.1:1` when the package for SOCKS is not installed, or an `SSL_CERT_FILE` that does not exist. A new attempt cannot help.
 - httpx prepares the next request for every redirect, although `embed_texts` never follows one. That fails for some redirects, such as one with `Location: https://xn--/` or with a cookie outside ASCII.
 
-Only the name of the error is printed, because a proxy address can hold a password. Before, both causes gave a traceback in `embed`, `semantic`, `ask`, `eval` and `check_leaks.py`. `ask`, `eval --answers` and `check_leaks.py --answers --live` call OpenAI before Claude, so the three settings above stop them there.
+Only the name of the error is printed, because a proxy address can hold a password. Before, the errors gave a traceback in `embed`, `semantic`, `ask`, `eval` and `check_leaks.py`, with one exception. `semantic` and `ask` caught a `UnicodeEncodeError`, such as for that cookie, and wrote `Nyckeln, frågan eller ett dokument har tecken som inte går att skicka`. `ask`, `eval --answers` and `check_leaks.py --answers --live` call OpenAI before Claude, so the three settings above stop them there.
 
 **Later:** since 2026-12-24 a response that Python's JSON reader cannot handle, such as 200,000 nested lists, counts as a response that is not JSON. Before, it gave a traceback.
 
