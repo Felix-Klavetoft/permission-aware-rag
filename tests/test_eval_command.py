@@ -569,6 +569,20 @@ def test_only_the_answers_need_the_key_for_claude(
     assert anthropic.requests == []
 
 
+@pytest.mark.parametrize("option", ["--a", "--answer"])
+def test_a_shortened_answers_option_stops_eval_before_any_request(
+    openai: FakeOpenAI, anthropic: FakeAnthropic, eval_app: EvalApp, option: str,
+) -> None:
+    eval_app.write_cache()
+
+    result = eval_app.run(USERS, CASES, option)
+
+    assert (result.code, result.out) == (2, "")
+    assert result.err.endswith(f"error: unrecognized arguments: {option}\n")
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
+
+
 def test_each_key_goes_only_to_its_own_host_and_is_neither_shown_nor_saved(
     openai: FakeOpenAI, anthropic: FakeAnthropic, eval_app: EvalApp,
 ) -> None:

@@ -359,7 +359,9 @@ def _parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--user", required=True, help="användarnamn")
     ask_parser.add_argument("--query", required=True, help="fråga")
     eval_parser = subparsers.add_parser(
-        "eval", help="mät hämtningen med frågorna i data/eval.json",
+        "eval",
+        help="mät hämtningen med frågorna i data/eval.json",
+        allow_abbrev=False,
     )
     eval_parser.add_argument(
         "--answers",
