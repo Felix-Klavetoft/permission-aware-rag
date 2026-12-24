@@ -14,6 +14,8 @@ def make_folder_if_missing(path: Path) -> None:
 def make_new_file_beside[T](path: Path, make: Callable[[Path], T]) -> tuple[Path, T]:
     for _ in range(NAME_TRIES):
         new = path.with_name(f"{path.name}.{uuid4().hex[:3]}")
+        if new.exists(follow_symlinks=False):
+            continue
         with suppress(FileExistsError):
             return new, make(new)
     raise FileExistsError(path)
