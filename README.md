@@ -99,7 +99,7 @@ These are the users in `data/documents.json`:
 uv run python main.py data/documents.json
 ```
 
-The report lists documents that are shared too widely, classifications that are missing or unknown, empty access lists, unknown groups, duplicate IDs, and invalid dates. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The demo data has such faults, and they are meant to stay.
+The report lists documents that are shared too widely, classifications that are missing or unknown, access lists that are empty or name an unknown group, duplicate IDs, and invalid dates. It does not list unknown groups that a user has. It stops with an error if a list of groups is not a list of strings, or if two users have the same string as username. Two equal numbers do not stop it. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The demo data has such faults, and they are meant to stay.
 
 The report is for the person who runs the demo. It also names documents that no user may see, such as DOC-019 and DOC-027.
 
@@ -109,7 +109,7 @@ The report is for the person who runs the demo. It also names documents that no 
 uv run python main.py data/documents.json search --user per.vall --query budget
 ```
 
-The output is one chunk ID per line and then the number of hits. In `DOC-006-p5-c0`, `p5` is the document's position in the file and `c0` is the chunk's position in the document. Both count from 0.
+The output is one chunk ID per line and then the number of hits. In `DOC-006-p5-c0`, `p5` is the document's position in the file and `c0` is the chunk's position in the document. Both count from 0. An empty `--query` matches every chunk that the user may see, but `semantic` and `ask` refuse an empty question.
 
 ### Make the vectors
 
@@ -119,7 +119,7 @@ The output is one chunk ID per line and then the number of hits. In `DOC-006-p5-
 uv run python main.py data/documents.json embed
 ```
 
-Run it once before the commands below. Without it, they stop with `Kör embed först` ("Run embed first"). It saves the 90 vectors in `.cache/embeddings.json`, and a second run on the same documents sends nothing. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
+Run it once before the commands below. Without it, they stop with `Kör embed först` ("Run embed first"). It saves the 90 vectors in `.cache/embeddings.json`, and a second run on the same documents sends nothing. It saves after each batch of 32 chunks, so a run that fails halfway keeps what it has. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
 
 ### Rank by similarity
 
@@ -179,7 +179,7 @@ Both commands exit with 0 only when every check passes.
 
 ### Run the commands without API keys
 
-Two scripts stand in for the APIs, so you can try `embed`, `semantic`, `ask`, `eval`, and `check_leaks.py` without keys and without cost. Start the command through them, in a shell of its own:
+Two scripts stand in for the APIs, so you can try `embed`, `semantic`, `ask`, `eval`, and `check_leaks.py` without keys and without cost. Start the command through them, in a separate bash shell. The stubs need all three variables:
 
 ```bash
 export OPENAI_API_KEY=made-up ANTHROPIC_API_KEY=made-up REQUESTS_FILE=/tmp/requests.txt
@@ -187,7 +187,7 @@ uv run python scripts/openai_stub.py main.py data/documents.json embed
 uv run python scripts/openai_stub.py scripts/anthropic_stub.py main.py data/documents.json ask --user per.vall --query budget
 ```
 
-The vectors come from a hash of the text, so the ranking means nothing. The answer is the first line of each chunk. `REQUESTS_FILE` gets one line per request that would have been sent. `eval` replaces the measurements in `reports/eval.md`, so restore that file afterwards with `git restore reports/eval.md`.
+The vectors come from a hash of the text, so they rank the chunks at random, and the output can differ from the examples above. The stub for Claude quotes the first line with text in each chunk, and skips a chunk without any. `REQUESTS_FILE` gets one line per request that would have been sent. `eval` replaces the measurements in `reports/eval.md`. If you had no changes of your own in that file, restore it with `git restore reports/eval.md`.
 
 The made-up vectors are saved in the same `.cache/embeddings.json` as real ones. Run `embed` again when you change between the stubs and the real API.
 
@@ -247,7 +247,7 @@ uv run lint-imports
 uv run pytest
 ```
 
-`lint-imports` checks the order of the layers in the package. The tests never call OpenAI or Claude, and [`tests/no_network.py`](tests/no_network.py) stops a test that tries to reach another machine. `uvx pre-commit install` adds a hook that looks for secrets before each commit.
+`lint-imports` checks the order of the layers in the package. The tests never call OpenAI or Claude, and [`tests/no_network.py`](tests/no_network.py) stops a test that tries to reach another machine. `uvx pre-commit install` adds a hook that looks for secrets and runs Ruff before each commit.
 
 ## License
 
