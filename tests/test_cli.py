@@ -445,6 +445,16 @@ def test_unreadable_file_exits_with_one(
     assert result.out == ""
 
 
+NOT_LISTS_OF_STRINGS = (None, 7, "it", "", {"it": 1}, ["it", 1], [["it"]])
+TWINS = [{"username": "per.vall", "groups": ["it"]}, {"username": "per.vall"}]
+INVALID_USERS = {
+    "users[0] (per.vall): fältet 'groups' måste vara en lista med strängar": [
+        {"username": "per.vall", "groups": "hr"},
+    ],
+    "users[1] (per.vall): fältet 'username' är samma som i users[0]": TWINS,
+}
+
+
 def without(key: str) -> dict[str, Any]:
     return {name: value for name, value in clean_data().items() if name != key}
 
@@ -489,15 +499,22 @@ def with_document(**changes: object) -> dict[str, Any]:
                     "fältet 'allowed_groups' måste vara en lista med strängar"
                 ),
             )
-            for groups in (None, 7, [["it"]])
+            for groups in NOT_LISTS_OF_STRINGS
         ],
         (
             clean_data() | {"users": [{"groups": ["it"]}]},
             "users[0]: fältet 'username' saknas",
         ),
+        *[
+            (
+                clean_data() | {"users": [{"username": "per.vall", "groups": groups}]},
+                "users[0]: fältet 'groups' måste vara en lista med strängar",
+            )
+            for groups in NOT_LISTS_OF_STRINGS
+        ],
         (
-            clean_data() | {"users": [{"username": "per.vall", "groups": None}]},
-            "users[0]: fältet 'groups' måste vara en lista med strängar",
+            clean_data() | {"users": TWINS},
+            "users[1] (per.vall): fältet 'username' är samma som i users[0]",
         ),
         (
             clean_data()
@@ -823,21 +840,22 @@ def test_invalid_documents_exit_with_one(
     assert openai.requests == []
 
 
+@pytest.mark.parametrize("error", INVALID_USERS)
 @pytest.mark.parametrize("command", ["search", "semantic", "ask", "eval"])
 def test_invalid_users_exit_with_one(
-    openai: FakeOpenAI, run_script: ScriptRunner, tmp_path: Path, command: str,
+    openai: FakeOpenAI,
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    command: str,
+    error: str,
 ) -> None:
-    data = clean_data()
-    data["users"] = [{"username": "per.vall", "groups": "hr"}]
+    data = clean_data() | {"users": INVALID_USERS[error]}
     arguments = [] if command == "eval" else ["--user", "per.vall", "--query", "a"]
 
     result = run_script("main.py", write_data(tmp_path, data), command, *arguments)
 
     assert (result.code, result.out) == (1, "")
-    assert result.err == (
-        "Användarna kunde inte läsas: users[0] (per.vall): "
-        "fältet 'groups' måste vara en lista med strängar\n"
-    )
+    assert result.err == f"Användarna kunde inte läsas: {error}\n"
     assert openai.requests == []
 
 

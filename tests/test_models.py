@@ -156,6 +156,11 @@ def test_builds_users_in_order_and_a_user_without_groups_gets_none() -> None:
             ValueError,
             r"^users\[1\]: fältet 'username' saknas$",
         ),
+        (
+            {"users": [{"username": name} for name in ("bo.ek", "eva.lind", "bo.ek")]},
+            ValueError,
+            r"^users\[2\] \(bo\.ek\): fältet 'username' är samma som i users\[0\]$",
+        ),
         *[
             (
                 {"users": [{"username": "bo.ek", "groups": groups}]},
