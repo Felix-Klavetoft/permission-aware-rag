@@ -149,8 +149,14 @@ def embed_texts(
             response = httpx.post(
                 OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout,
             )
-        except (httpx.RequestError, httpx.InvalidURL, ValueError) as error:
+        except httpx.RequestError as error:
             last_failure = type(error).__name__
+        except (httpx.InvalidURL, ImportError, OSError, ValueError) as error:
+            msg = (
+                f"anropet avbröts med {type(error).__name__}, "
+                "kontrollera inställningarna för proxy och certifikat"
+            )
+            raise EmbeddingError(msg) from None
         else:
             last_failure = _retryable_failure(response)
             if last_failure is None:

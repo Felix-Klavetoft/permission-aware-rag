@@ -25,6 +25,7 @@ C=check_leaks.py
 mutants=(
     "key-in-retry-line|$E|misslyckades: {last_failure}\",|misslyckades: {last_failure} {headers}\","
     "key-in-give-up|$E|försök: {last_failure}\"|försök: {last_failure} {api_key}\""
+    "key-in-aborted-call|$E|anropet avbröts med {type(error).__name__}|anropet avbröts med {type(error).__name__} {api_key}"
     "key-as-error-code|$E|    return HIDDEN_CODE|    return str(code)"
     "error-code-unchecked|$E|isinstance(code, str) and ERROR_CODE_SHAPE.fullmatch(code)|isinstance(code, str)"
     "falsy-error-code-is-none|$E|    if code is None:
