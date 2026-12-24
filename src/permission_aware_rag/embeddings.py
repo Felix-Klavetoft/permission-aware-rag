@@ -148,7 +148,7 @@ def embed_texts(
             response = httpx.post(
                 OPENAI_EMBEDDINGS_URL, headers=headers, json=body, timeout=timeout,
             )
-        except httpx.TransportError as error:
+        except httpx.RequestError as error:
             last_failure = type(error).__name__
         else:
             last_failure = _retryable_failure(response)

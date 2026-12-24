@@ -34,6 +34,28 @@ VECTOR = [1.0] * 1536
 FAKE_ONES = [1.0] * FAKE_DIMENSIONS
 
 
+class FakeNetwork:
+    def __init__(self) -> None:
+        self.answers: list[httpx.Response] = []
+        self.requests: list[httpx.Request] = []
+        self.sleeps: list[float] = []
+
+
+@pytest.fixture
+def network(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    fake = FakeNetwork()
+
+    def answer(
+        _transport: httpx.HTTPTransport, request: httpx.Request,
+    ) -> httpx.Response:
+        fake.requests.append(request)
+        return fake.answers.pop(0)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+    monkeypatch.setattr("time.sleep", fake.sleeps.append)
+    return fake
+
+
 def error_response(status: int, code: object) -> httpx.Response:
     body = {"error": {"code": code, "message": f"Incorrect API key {API_KEY}"}}
     return httpx.Response(status, json=body)
@@ -150,6 +172,7 @@ def test_a_permanent_failure_fails_at_once_without_the_key_or_the_body(
         error_response(500, None),
         httpx.Response(503, content=b""),
         httpx.ConnectError("refused"),
+        httpx.DecodingError("incorrect header check"),
     ],
 )
 def test_transient_failures_are_retried(
@@ -162,6 +185,31 @@ def test_transient_failures_are_retried(
 
     assert vectors == [fake_vector("a")]
     assert len(openai.requests) == 2
+
+
+def test_a_damaged_answer_is_retried_and_then_gives_a_short_error(
+    network: FakeNetwork, capsys: pytest.CaptureFixture[str],
+) -> None:
+    network.answers.extend(
+        httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip"},
+            stream=httpx.ByteStream(b"not gzip"),
+        )
+        for _ in range(3)
+    )
+
+    with pytest.raises(
+        EmbeddingError, match=r"^gav upp efter 3 försök: DecodingError$",
+    ):
+        embed_texts(["a"], API_KEY)
+
+    assert capsys.readouterr().err.splitlines() == [
+        f"försök {attempt}/3 misslyckades: DecodingError" for attempt in (1, 2, 3)
+    ]
+    assert [str(request.url) for request in network.requests] == [
+        OPENAI_EMBEDDINGS_URL,
+    ] * 3
 
 
 def test_gives_up_after_max_attempts_with_backoff(
