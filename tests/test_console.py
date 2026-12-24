@@ -72,4 +72,4 @@ def test_only_console_writes_to_stdout_and_stderr() -> None:
         if isinstance(node, ast.Call) and _writes_to_a_standard_stream(node)
     ]
 
-    assert offenders == [], "skriv med write_line i permission_aware_rag/console.py"
+    assert offenders == [], "use write_line or write_text in console.py"

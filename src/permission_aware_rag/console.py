@@ -6,7 +6,9 @@ LINE_BREAK = re.compile(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def on_one_line(text: str) -> str:
-    return LINE_BREAK.sub(lambda found: repr(found[0])[1:-1], text)
+    return LINE_BREAK.sub(
+        lambda found: found[0].encode("unicode_escape").decode(), text,
+    )
 
 
 def write_text(text: str, stream: TextIO | None = None) -> None:
