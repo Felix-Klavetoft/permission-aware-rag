@@ -40,9 +40,6 @@ lazy from tests.conftest import FakeAnthropic, FakeOpenAI, Run, ScriptRunner
 
 pytestmark = pytest.mark.usefixtures("anthropic")
 
-DRAWS_A_TAKEN_NAME = pytest.mark.xfail(
-    reason="the check can draw a name that is taken", strict=True,
-)
 Records = list[dict[str, Any]]
 
 USERS: Records = [
@@ -556,7 +553,6 @@ def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
     assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
 
 
-@DRAWS_A_TAKEN_NAME
 @in_both_modes
 @pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
 def test_the_check_of_eval_leaves_a_file_that_was_there(
@@ -580,7 +576,6 @@ def test_the_check_of_eval_leaves_a_file_that_was_there(
     assert after | {"eval.md": before["eval.md"]} == before
 
 
-@DRAWS_A_TAKEN_NAME
 @in_both_modes
 def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
     openai: FakeOpenAI,
@@ -605,7 +600,6 @@ def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
     assert {note.read_text(encoding="utf-8") for note in notes} == {"a note"}
 
 
-@DRAWS_A_TAKEN_NAME
 @in_both_modes
 def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
     openai: FakeOpenAI,

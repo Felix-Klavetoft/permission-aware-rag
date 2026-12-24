@@ -2,10 +2,11 @@ import argparse
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NoReturn, cast
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Generator, Iterable
 
 from dotenv import load_dotenv
 
@@ -34,7 +35,11 @@ from permission_aware_rag.evaluation import (
     may_see_target,
     with_section,
 )
-from permission_aware_rag.files import check_save, make_folder_if_missing
+from permission_aware_rag.files import (
+    make_folder_if_missing,
+    replace_with_itself,
+    try_to_move_beside,
+)
 from permission_aware_rag.llm import LLMError, check_key
 from permission_aware_rag.models import (
     EvalCasesError,
@@ -246,9 +251,10 @@ def _ask(data: Data, username: str, query: str) -> None:
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
-def _replace_report(
+@contextmanager
+def _unfinished_report(
     path: Path, current_text: Callable[[], str], newline: str | None = None,
-) -> None:
+) -> Generator[Path]:
     make_folder_if_missing(path.parent)
     with TemporaryDirectory(dir=path.parent) as own_folder:
         unfinished = Path(own_folder) / path.name
@@ -256,14 +262,16 @@ def _replace_report(
         while written != (text := current_text()):
             unfinished.write_text(text, encoding="utf-8", newline=newline)
             written = text
-        unfinished.replace(path)
+        yield unfinished
 
 
 def _save_report(
     name: str, current_text: Callable[[], str], newline: str | None = None,
 ) -> None:
+    path = REPORTS / name
     try:
-        _replace_report(REPORTS / name, current_text, newline)
+        with _unfinished_report(path, current_text, newline) as unfinished:
+            unfinished.replace(path)
     except OSError:
         _fail(f"Filen 'reports/{name}' kunde inte skrivas.")
 
@@ -278,10 +286,11 @@ def _saved_evaluation_or_exit() -> str:
 
 
 def _check_evaluation_can_be_saved_or_exit() -> None:
+    path = REPORTS / "eval.md"
     try:
-        check_save(
-            REPORTS / "eval.md", lambda trial: _replace_report(trial, lambda: ""),
-        )
+        with _unfinished_report(path, lambda: "") as unfinished:
+            try_to_move_beside(path, unfinished)
+            replace_with_itself(path)
     except OSError:
         _fail("Filen 'reports/eval.md' kunde inte skrivas.")
 

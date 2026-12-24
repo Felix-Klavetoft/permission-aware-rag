@@ -3,21 +3,31 @@ from uuid import uuid4
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
+NAME_TRIES = 5
+
 
 def make_folder_if_missing(path: Path) -> None:
     with suppress(FileExistsError):
         path.mkdir(parents=True)
 
 
-def spare_path(path: Path) -> Path:
-    return path.with_name(uuid4().hex[: len(path.name)])
+def make_new_file_beside[T](path: Path, make: Callable[[Path], T]) -> tuple[Path, T]:
+    for extra in range(NAME_TRIES):
+        new = path.with_name(uuid4().hex[: len(path.name) + extra])
+        if new.name != path.name.lower():
+            with suppress(FileExistsError):
+                return new, make(new)
+    raise FileExistsError(path)
 
 
-def check_save(path: Path, save: Callable[[Path], None]) -> None:
-    trial = spare_path(path)
+def try_to_move_beside(path: Path, unfinished: Path) -> None:
     try:
-        save(trial)
-    finally:
-        trial.unlink(missing_ok=True)
+        trial, _ = make_new_file_beside(path, lambda new: new.hardlink_to(unfinished))
+    except OSError:
+        trial, _ = make_new_file_beside(path, lambda new: new.touch(exist_ok=False))
+    trial.unlink()
+
+
+def replace_with_itself(path: Path) -> None:
     with suppress(FileNotFoundError):
         path.replace(path)

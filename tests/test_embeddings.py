@@ -42,9 +42,6 @@ from tests.conftest import (
     watch_the_writes,
 )
 
-DRAWS_A_TAKEN_NAME = pytest.mark.xfail(
-    reason="a new file can get a name that is taken", strict=True,
-)
 SAVES_THAT_DRAW_EVERY_DIGIT = 256
 VECTOR = [1.0] * 1536
 FAKE_ONES = [1.0] * FAKE_DIMENSIONS
@@ -502,7 +499,6 @@ def test_two_saves_at_the_same_time_both_succeed(
     assert list(tmp_path.iterdir()) == [path]
 
 
-@DRAWS_A_TAKEN_NAME
 @pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
 def test_embed_leaves_every_file_that_was_there(
     openai: FakeOpenAI, tmp_path: Path, occupy: Callable[[Path], object],
@@ -525,7 +521,6 @@ def test_embed_leaves_every_file_that_was_there(
     assert someone_elses.read_text(encoding="utf-8") == "a note"
 
 
-@DRAWS_A_TAKEN_NAME
 def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> None:
     paths = [
         tmp_path / str(number) / name
@@ -539,7 +534,6 @@ def test_a_cache_with_any_short_name_is_there_after_the_save(tmp_path: Path) -> 
     assert [path for path in paths if load_cache(path) != {"a": VECTOR}] == []
 
 
-@DRAWS_A_TAKEN_NAME
 def test_an_unfinished_cache_never_has_the_name_of_the_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -554,7 +548,6 @@ def test_an_unfinished_cache_never_has_the_name_of_the_cache(
     assert seen == [False] * SAVES_THAT_DRAW_EVERY_DIGIT
 
 
-@DRAWS_A_TAKEN_NAME
 def test_a_name_that_another_run_takes_after_the_save_stays_with_that_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

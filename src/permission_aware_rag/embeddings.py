@@ -21,7 +21,11 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
-from permission_aware_rag.files import check_save, make_folder_if_missing, spare_path
+from permission_aware_rag.files import (
+    make_folder_if_missing,
+    make_new_file_beside,
+    replace_with_itself,
+)
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -204,21 +208,30 @@ def _saving(path: Path) -> Generator[None]:
         raise EmbeddingError(msg) from error
 
 
-def check_cache_can_be_saved(path: Path) -> None:
-    with _saving(path):
-        check_save(path, lambda trial: save_cache(trial, {}))
-
-
-def save_cache(path: Path, cache: Cache) -> None:
+@contextmanager
+def _unfinished_cache(path: Path, cache: Cache) -> Generator[Path]:
     make_folder_if_missing(path.parent)
-    unfinished = spare_path(path)
-    file = unfinished.open("x", encoding="utf-8")
+    unfinished, file = make_new_file_beside(
+        path, lambda new: new.open("x", encoding="utf-8"),
+    )
     try:
         with file:
             file.write(json.dumps(cache))
-        unfinished.replace(path)
-    finally:
+        yield unfinished
+    except BaseException:
         unfinished.unlink(missing_ok=True)
+        raise
+
+
+def check_cache_can_be_saved(path: Path) -> None:
+    with _saving(path), _unfinished_cache(path, {}) as unfinished:
+        replace_with_itself(path)
+        unfinished.unlink()
+
+
+def save_cache(path: Path, cache: Cache) -> None:
+    with _unfinished_cache(path, cache) as unfinished:
+        unfinished.replace(path)
 
 
 def embed_with_cache(
