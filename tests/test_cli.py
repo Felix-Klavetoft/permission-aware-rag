@@ -329,6 +329,19 @@ def test_report_flags_documents_without_an_id_as_duplicates(
     assert "## Dubblerat ID\n- saknas" in result.out.split("\n\n")
 
 
+@pytest.mark.parametrize("missing", ["", None])
+def test_report_keeps_the_id_saknas_apart_from_a_missing_id(
+    run_script: ScriptRunner, tmp_path: Path, missing: str | None,
+) -> None:
+    data = clean_data()
+    [doc] = data["documents"]
+    data["documents"] = [doc | {"id": "saknas"}, doc | {"id": missing}]
+
+    result = run_script("main.py", write_data(tmp_path, data))
+
+    assert "## Dubblerat ID\n- Inga" in result.out.split("\n\n")
+
+
 def test_report_counts_chunks(
     run_script: ScriptRunner,
     tmp_path: Path,

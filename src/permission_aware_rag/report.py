@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
@@ -18,14 +19,17 @@ DEPARTMENT_GROUPS = {
 }
 
 
-def count_by(documents: list[RawDocument], field: str) -> dict[Any, int]:
-    counts: dict[Any, int] = {}
-    for doc in documents:
-        value = doc.get(field)
-        if value in (None, ""):
-            value = "saknas"
-        counts[value] = counts.get(value, 0) + 1
-    return counts
+def _value_or_none(doc: RawDocument, field: str) -> object:
+    value = doc.get(field)
+    return None if value == "" else value
+
+
+def _label(value: object) -> object:
+    return "saknas" if value is None else value
+
+
+def count_by(documents: list[RawDocument], field: str) -> Counter[object]:
+    return Counter(_label(_value_or_none(doc, field)) for doc in documents)
 
 
 def find_shared_with(
@@ -96,15 +100,9 @@ def find_unknown_groups(
     return result
 
 
-def find_duplicate_ids(documents: list[RawDocument]) -> list[Any]:
-    counts = count_by(documents, "id")
-    result: list[Any] = []
-
-    for doc_id, count in counts.items():
-        if count > 1:
-            result.append(doc_id)
-
-    return result
+def find_duplicate_ids(documents: list[RawDocument]) -> list[object]:
+    counts = Counter(_value_or_none(doc, "id") for doc in documents)
+    return [_label(doc_id) for doc_id, count in counts.items() if count > 1]
 
 
 def find_invalid_dates(documents: list[RawDocument]) -> list[tuple[Any, Any]]:
@@ -236,7 +234,7 @@ def _quality_lines(data: Data, documents: list[RawDocument]) -> list[str]:
     lines.append("## Datum saknas eller är ogiltigt")
     if invalid_dates:
         lines.extend(
-            f"- {doc_id}: {value if value is not None else 'saknas'}"
+            f"- {doc_id}: {_label(value)}"
             for doc_id, value in invalid_dates
         )
     else:
