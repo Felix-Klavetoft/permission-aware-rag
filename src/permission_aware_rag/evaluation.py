@@ -9,6 +9,10 @@ from permission_aware_rag.llm import LLM_MODEL
 lazy from permission_aware_rag.models import Chunk, Document, EvalCase
 
 TITLE = "# Mätning"
+LINE_BREAK = re.compile(r"\r\n?|\n")
+LINE_START = r"(?<![^\r\n])"
+LINE_END = r"(?![^\r\n])"
+NEXT_LINE_WITH_TEXT = r"\s*[\r\n](?!##? )[^\r\n]*\S[^\r\n]*"
 TOP_KS = (1, 3, 5)
 THRESHOLDS = (0.40, 0.45, 0.50, 0.55, 0.60)
 
@@ -218,10 +222,22 @@ def build_answer_section(
     return "\n".join(lines)
 
 
-def with_section(saved: str, section: str) -> str:
+def with_section(saved: str, section: str, line_break_if_none: str = "\n") -> str:
+    first_break = LINE_BREAK.search(saved)
+    line_break = first_break[0] if first_break else line_break_if_none
+    new_section = section.replace("\n", line_break)
     heading = re.escape(section.partition("\n")[0])
-    saved_section = rf"^{heading}$(?:\n(?!##? ).*)*"
-    before, *after = re.split(saved_section, saved, maxsplit=1, flags=re.MULTILINE)
-    parts = [part.strip("\n") for part in (before, section, *after)]
-    text = "\n\n".join(part for part in parts if part)
-    return f"{TITLE}\n\n{text}" if text.startswith("## ") else text
+    saved_section = re.search(
+        rf"{LINE_START}{heading}{LINE_END}(?:{NEXT_LINE_WITH_TEXT})*", saved,
+    )
+    if saved_section:
+        before, after = saved[: saved_section.start()], saved[saved_section.end() :]
+        text = f"{before}{new_section}{after}"
+    else:
+        content = saved.rstrip("\r\n")
+        last_breaks = LINE_BREAK.findall(saved.removeprefix(content))
+        missing_breaks = max(0, 2 - len(last_breaks)) if content else 0
+        text = f"{saved}{line_break * missing_breaks}{new_section}"
+    if text.lstrip("\r\n").startswith("## "):
+        return f"{TITLE}{line_break * 2}{text}"
+    return text

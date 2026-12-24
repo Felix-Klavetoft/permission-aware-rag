@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import suppress
 from dataclasses import dataclass
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
@@ -81,7 +82,8 @@ def app(
     app.run("embed")
     openai.requests.clear()
     yield app
-    (folder / CACHE).parent.chmod(0o700)
+    with suppress(FileNotFoundError):
+        (folder / CACHE).parent.chmod(0o700)
 
 
 def text_in(file: str, text: str) -> Callable[[App], None]:
@@ -106,6 +108,12 @@ def a_cache_in_a_folder_without_permission(app: App) -> None:
         pytest.skip("this user reads in a folder with mode 000, as root and Windows do")
 
 
+def a_link_to_a_missing_folder_as_cache_folder(app: App) -> None:
+    cache_folder = (app.folder / CACHE).parent
+    shutil.rmtree(cache_folder)
+    cache_folder.symlink_to(app.folder / "missing", target_is_directory=True)
+
+
 def a_key_outside_ascii(app: App) -> None:
     app.monkeypatch.setattr(httpx, "post", REAL_HTTPX_POST)
     app.monkeypatch.setenv("OPENAI_API_KEY", "sk-ö")
@@ -117,6 +125,9 @@ INPUTS = {
         DATA | {"documents": [d | {"allowed_groups": None} for d in DATA["documents"]]},
     ),
     "a-folder-as-cache": a_folder_as_cache,
+    "a-link-to-a-missing-folder-as-cache-folder": (
+        a_link_to_a_missing_folder_as_cache_folder
+    ),
     "a-key-outside-ascii": a_key_outside_ascii,
     "no-documents": documents({key: DATA[key] for key in DATA.keys() - {"documents"}}),
     "no-users": documents({key: DATA[key] for key in DATA.keys() - {"users"}}),

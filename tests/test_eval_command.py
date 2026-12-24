@@ -5,9 +5,9 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
-lazy from collections.abc import Callable
-lazy from pathlib import Path
+lazy from collections.abc import Callable, Iterator
 
 import httpx
 import pytest
@@ -18,13 +18,21 @@ from tests.conftest import (
     ANTHROPIC_KEY,
     API_KEY,
     FAKE_DIMENSIONS,
+    OCCUPANTS,
     ROOT,
     answered,
     excerpts_text,
-    fill_the_disk_under_reports,
+    fill_the_disk,
+    folder_that_puts_a_file_at_the_path_limit,
+    hide_attributes_of_folders,
     key_fragments_in,
-    overlap_the_next_save_under_reports,
+    look_at,
+    make_draws_repeat_one_name,
+    no_write_permission_in_new_folders,
+    overlap_the_next_saves,
     quote_the_first_chunk,
+    refuse_to_replace,
+    remove_write_permission,
     sent_parts,
     text_block,
 )
@@ -134,6 +142,7 @@ ONE_SIDED = (
     "Frågorna i data/eval.json ger inte både synliga och osynliga måldokument.\n"
 )
 UNREADABLE = "Filen 'reports/eval.md' kunde inte läsas.\n"
+UNWRITABLE = "Filen 'reports/eval.md' kunde inte skrivas.\n"
 UNSENDABLE = "Ett dokument har tecken som inte går att skicka\n"
 TITLE = "# Mätning"
 LAST_RETRIEVAL_SECTION = "## Hämtning\n\nförra hämtningen"
@@ -201,17 +210,20 @@ class EvalApp:
 
 
 @pytest.fixture
-def eval_app(tmp_path: Path, run_script: ScriptRunner) -> EvalApp:
+def eval_app(tmp_path: Path, run_script: ScriptRunner) -> Iterator[EvalApp]:
     folder = tmp_path / "app"
     (folder / "data").mkdir(parents=True)
     shutil.copy(ROOT / "main.py", folder)
-    saved = tmp_path / "reports" / "eval.md"
+    saved = folder / "reports" / "eval.md"
     saved.parent.mkdir()
     saved.write_text(LAST_SAVED, encoding="utf-8")
-    return EvalApp(folder, saved, run_script)
+    yield EvalApp(folder, saved, run_script)
+    for own_folder in (folder, saved.parent):
+        if own_folder.exists():
+            own_folder.chmod(0o700)
 
 
-def test_eval_prints_the_measurement_and_saves_it_in_the_working_directory(
+def test_eval_prints_the_measurement_and_saves_it_in_the_repository(
     openai: FakeOpenAI, eval_app: EvalApp,
 ) -> None:
     eval_app.write_cache()
@@ -272,11 +284,12 @@ def test_a_failed_write_leaves_only_the_last_measurement(
 ) -> None:
     eval_app.write_cache()
     openai.responses.append(question_vectors())
-    fill_the_disk_under_reports(monkeypatch)
+    fill_the_disk(monkeypatch, eval_app.saved.parent)
 
-    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-        eval_app.run(USERS, CASES, *options)
+    result = eval_app.run(USERS, CASES, *options)
 
+    assert (result.code, result.err) == (1, UNWRITABLE)
+    assert result.out.startswith(f"{TITLE}\n\n## ")
     assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
@@ -286,16 +299,17 @@ def test_a_failed_write_leaves_the_measurement_of_a_run_at_the_same_time(
 ) -> None:
     eval_app.write_cache()
     openai.responses += [question_vectors(), question_vectors()]
+    others: list[Run] = []
 
     def other_run() -> None:
-        fill_the_disk_under_reports(monkeypatch)
-        with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-            eval_app.run(USERS, CASES)
+        fill_the_disk(monkeypatch, eval_app.saved.parent)
+        others.append(eval_app.run(USERS, CASES))
 
-    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    overlap_the_next_saves(monkeypatch, eval_app.saved.parent, other_run)
     result = eval_app.run(USERS, CASES)
 
     assert result.code == 0
+    assert [(run.code, run.err) for run in others] == [(1, UNWRITABLE)]
     assert eval_app.saved.read_text(encoding="utf-8") == MEASUREMENT
     assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
 
@@ -349,7 +363,8 @@ def test_the_saved_file_is_the_printed_text_when_there_was_no_file(
     result = eval_app.run(USERS, CASES, *options)
 
     assert result.code == 0
-    assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+    printed = result.out.removesuffix("\n")
+    assert eval_app.saved.read_bytes() == printed.replace("\n", os.linesep).encode()
 
 
 @pytest.mark.parametrize(
@@ -371,14 +386,15 @@ def test_what_the_other_mode_saves_before_the_replacement_is_kept(
     ]
     eval_app.saved.write_text(LAST_SAVED, encoding="utf-8")
 
+    def first_other_run() -> None:
+        eval_app.run(USERS, CASES[:2], *other_options)
+
     def second_other_run() -> None:
         eval_app.run(USERS, CASES, *other_options)
 
-    def first_other_run() -> None:
-        eval_app.run(USERS, CASES[:2], *other_options)
-        overlap_the_next_save_under_reports(monkeypatch, second_other_run)
-
-    overlap_the_next_save_under_reports(monkeypatch, first_other_run)
+    overlap_the_next_saves(
+        monkeypatch, eval_app.saved.parent, first_other_run, second_other_run,
+    )
     result = eval_app.run(USERS, CASES, *options)
 
     assert (result.code, openai.responses) == (0, [])
@@ -414,6 +430,264 @@ def test_a_saved_file_that_cannot_be_read_stops_eval_before_any_request(
 
     assert (result.code, result.out, result.err) == (1, "", UNREADABLE)
     assert (openai.requests, anthropic.requests) == ([], [])
+
+
+def link_reports_to_a_missing_folder(saved: Path) -> None:
+    shutil.rmtree(saved.parent)
+    missing = saved.parent.with_name("missing")
+    saved.parent.symlink_to(missing, target_is_directory=True)
+
+
+def remove_write_permission_from_reports(saved: Path) -> None:
+    remove_write_permission(saved.parent)
+
+
+def leave_no_way_to_make_reports(saved: Path) -> None:
+    shutil.rmtree(saved.parent)
+    remove_write_permission(saved.parent.parent)
+
+
+@in_both_modes
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        link_reports_to_a_missing_folder,
+        remove_write_permission_from_reports,
+        leave_no_way_to_make_reports,
+    ],
+)
+def test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    options: list[str],
+    spoil: Callable[[Path], None],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    spoil(eval_app.saved)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
+def test_a_measurement_the_system_refuses_to_replace_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    refuse_to_replace(monkeypatch, eval_app.saved)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert eval_app.saved.read_text(encoding="utf-8") == LAST_SAVED
+    assert list(eval_app.saved.parent.iterdir()) == [eval_app.saved]
+
+
+@in_both_modes
+def test_a_folder_that_takes_files_but_no_folders_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    mkdir = os.mkdir
+
+    def refuse(path: str, mode: int = 0o777) -> None:
+        if eval_app.saved.parent in Path(path).absolute().parents:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        mkdir(path, mode)
+
+    monkeypatch.setattr(os, "mkdir", refuse)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
+def test_a_folder_that_takes_folders_but_no_files_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+
+    def refuse(_self: Path, *_args: object, **_options: object) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(Path, "hardlink_to", refuse)
+    monkeypatch.setattr(Path, "touch", refuse)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
+def test_a_new_folder_that_takes_no_files_stops_eval_before_any_request(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    tmp_path: Path,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+
+    with no_write_permission_in_new_folders(tmp_path / "probe"):
+        result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+
+
+@in_both_modes
+def test_a_new_reports_folder_that_hides_its_attributes_does_not_stop_eval(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    shutil.rmtree(eval_app.saved.parent)
+    hide_attributes_of_folders(monkeypatch)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert eval_app.saved.read_text(encoding="utf-8") + "\n" == result.out
+
+
+@in_both_modes
+@pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
+def test_the_check_of_eval_leaves_a_file_that_was_there(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    occupy: Callable[[Path], object],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    someone_elses = eval_app.folder / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
+    occupy(make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=1))
+    before = look_at(eval_app.saved.parent)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert section_in(result.out) in eval_app.saved.read_text(encoding="utf-8")
+    after = look_at(eval_app.saved.parent)
+    assert after | {"eval.md": before["eval.md"]} == before
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@in_both_modes
+def test_eval_stops_before_any_request_when_every_name_it_draws_is_taken(
+    openai: FakeOpenAI,
+    anthropic: FakeAnthropic,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    note = make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=100)
+    note.write_text("a note", encoding="utf-8")
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.out, result.err) == (1, "", UNWRITABLE)
+    assert (openai.requests, anthropic.requests) == ([], [])
+    assert note.read_text(encoding="utf-8") == "a note"
+
+
+@in_both_modes
+def test_eval_leaves_other_files_where_the_file_system_has_no_hard_links(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    note = make_draws_repeat_one_name(monkeypatch, eval_app.saved, times=2)
+    note.write_text("a note", encoding="utf-8")
+
+    def no_hard_links(_self: Path, _target: Path) -> None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(Path, "hardlink_to", no_hard_links)
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert note.read_text(encoding="utf-8") == "a note"
+    assert set(eval_app.saved.parent.iterdir()) == {eval_app.saved, note}
+
+
+@in_both_modes
+def test_the_longest_path_that_a_save_of_eval_can_use_does_not_stop_eval(
+    openai: FakeOpenAI, eval_app: EvalApp, tmp_path: Path, options: list[str],
+) -> None:
+    folder = folder_that_puts_a_file_at_the_path_limit(
+        tmp_path, Path("reports") / "tmp12345678" / "eval.md",
+    )
+    shutil.copytree(eval_app.folder, folder)
+    deep_app = EvalApp(folder, folder / "reports" / "eval.md", eval_app.run_script)
+    deep_app.write_cache()
+    openai.responses.append(question_vectors())
+
+    result = deep_app.run(USERS, CASES, *options)
+
+    assert (result.code, result.err) == (0, "")
+    assert section_in(result.out) in deep_app.saved.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("options", "own"),
+    [(RETRIEVAL, LAST_RETRIEVAL_SECTION), (ANSWERS, LAST_ANSWERS_SECTION)],
+    ids=MODES,
+)
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_bytes_outside_its_own_section_stay_in_the_saved_file(
+    openai: FakeOpenAI,
+    eval_app: EvalApp,
+    options: list[str],
+    own: str,
+    line_break: str,
+) -> None:
+    eval_app.write_cache()
+    openai.responses.append(question_vectors())
+    before = f"\n{TITLE}\n\n\n{own}\n\n\n{OWN_TEXT}\n\n".replace("\n", line_break)
+    eval_app.saved.write_bytes(before.encode())
+
+    result = eval_app.run(USERS, CASES, *options)
+
+    assert result.code == 0
+    after = before.replace(
+        own.replace("\n", line_break),
+        section_in(result.out).replace("\n", line_break),
+    )
+    assert after != before
+    assert eval_app.saved.read_bytes() == after.encode()
 
 
 @in_both_modes

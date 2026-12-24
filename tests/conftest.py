@@ -4,11 +4,16 @@ import json
 import logging
 import os
 import runpy
+import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
+from itertools import repeat
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from uuid import UUID, uuid4
 
 import dotenv
 import httpx
@@ -21,6 +26,8 @@ from permission_aware_rag.console import write_line
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "documents.json"
 EVAL_FILE = ROOT / "data" / "eval.json"
+ROOM_FOR_THE_CHECK = 10
+LONG_NAME = 200
 KEY_PREFIX = "sk-proj-"
 ANTHROPIC_KEY_PREFIX = "sk-ant-"
 API_KEY = KEY_PREFIX + "QQQQqqqqXXXXxxxxZZZZzzzzWWWWwwww" * 5
@@ -169,31 +176,153 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
-def fill_the_disk_under_reports(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_text = Path.write_text
+def _change_writes(
+    monkeypatch: pytest.MonkeyPatch,
+    folder: Path,
+    change: Callable[[Callable[[str], int], str], int],
+) -> None:
+    open_file = Path.open
 
-    def cut_short(self: Path, data: str, encoding: str) -> int:
-        if "reports" not in self.parts:
-            return write_text(self, data, encoding=encoding)
-        write_text(self, data[:5], encoding=encoding)
+    def open_and_change(
+        self: Path,
+        mode: str = "r",
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[Any]:
+        file = open_file(self, mode, encoding=encoding, errors=errors, newline=newline)
+        if mode != "r" and self.is_relative_to(folder):
+            monkeypatch.setattr(file, "write", partial(change, file.write))
+        return file
+
+    monkeypatch.setattr(Path, "open", open_and_change)
+
+
+def fill_the_disk(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, room: int = ROOM_FOR_THE_CHECK,
+) -> None:
+    def cut_short(write: Callable[[str], int], text: str) -> int:
+        if len(text) <= room:
+            return write(text)
+        write(text[:room])
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
-    monkeypatch.setattr(Path, "write_text", cut_short)
+    _change_writes(monkeypatch, folder, cut_short)
 
 
-def overlap_the_next_save_under_reports(
-    monkeypatch: pytest.MonkeyPatch, other_run: Callable[[], None],
+def refuse_to_replace(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    replace = Path.replace
+
+    def refuse(self: Path, target: Path) -> Path:
+        if target.absolute() == path:
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", refuse)
+
+
+def _skip_if_writable(path: Path) -> None:
+    if os.access(path, os.W_OK):
+        pytest.skip("this user writes there anyway, as root and Windows do")
+
+
+def remove_write_permission(path: Path) -> None:
+    path.chmod(0o500 if path.is_dir() else 0o400)
+    _skip_if_writable(path)
+
+
+@contextmanager
+def umask(mask: int) -> Generator[None]:
+    if sys.platform == "win32" and mask & 0o200:
+        pytest.skip("Windows cannot replace a file that has no write permission")
+    before = os.umask(mask)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
+
+@contextmanager
+def no_write_permission_in_new_folders(probe: Path) -> Generator[None]:
+    with umask(0o200):
+        probe.mkdir()
+        _skip_if_writable(probe)
+        yield
+
+
+def hide_attributes_of_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hidden(_self: Path) -> bool:
+        return False
+
+    monkeypatch.setattr(Path, "is_dir", hidden)
+
+
+def folder_that_puts_a_file_at_the_path_limit(base: Path, file: Path) -> Path:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no os.pathconf that tells the limit")
+    longest = os.pathconf(base, "PC_PATH_MAX") - 1
+    folder = base
+    while (left := longest - len(os.fsencode(folder / file))) > LONG_NAME:
+        folder /= "d" * (LONG_NAME // 2)
+    return folder / ("d" * (left - 1))
+
+
+def overlap_the_next_saves(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, *other_runs: Callable[[], None],
 ) -> None:
-    write_text = Path.write_text
+    waiting = list(other_runs)
 
-    def write_then_let_the_other_run(self: Path, data: str, encoding: str) -> int:
-        written = write_text(self, data, encoding=encoding)
-        if "reports" in self.parts:
-            monkeypatch.setattr(Path, "write_text", write_text)
+    def write_then_let_the_other_run(write: Callable[[str], int], text: str) -> int:
+        written = write(text)
+        if len(text) > ROOM_FOR_THE_CHECK and waiting:
+            other_run, *later_runs = waiting
+            waiting.clear()
             other_run()
+            waiting.extend(later_runs)
         return written
 
-    monkeypatch.setattr(Path, "write_text", write_then_let_the_other_run)
+    _change_writes(monkeypatch, folder, write_then_let_the_other_run)
+
+
+def watch_the_writes(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, look: Callable[[], None],
+) -> None:
+    def write_and_look(write: Callable[[str], int], text: str) -> int:
+        written = write(text)
+        look()
+        return written
+
+    _change_writes(monkeypatch, folder, write_and_look)
+
+
+OCCUPANTS: dict[str, Callable[[Path], object]] = {
+    "file": lambda path: path.write_text("a note", encoding="utf-8"),
+    "empty-folder": lambda path: path.mkdir(),
+    "link-to-another-file": lambda path: path.symlink_to("../someone-elses"),
+    "link-to-a-missing-file": lambda path: path.symlink_to("missing"),
+}
+
+
+def look_at(folder: Path) -> dict[str, tuple[int, ...]]:
+    seen = {path.name: path.lstat() for path in folder.iterdir()}
+    return {
+        name: (found.st_mode, found.st_ino, found.st_size, found.st_mtime_ns)
+        for name, found in seen.items()
+    }
+
+
+def make_draws_repeat_one_name(
+    monkeypatch: pytest.MonkeyPatch, path: Path, times: int,
+) -> Path:
+    drawn = UUID("abc1234b-cd34-41fd-b10a-46b38e3045f1")
+
+    def draws() -> Iterator[UUID]:
+        while True:
+            yield from repeat(drawn, times)
+            yield uuid4()
+
+    monkeypatch.setattr("permission_aware_rag.files.uuid4", partial(next, draws()))
+    return path.with_name(f"{path.name}.abc")
 
 
 @pytest.fixture
@@ -209,6 +338,7 @@ def openai(
     monkeypatch.setattr(httpx, "post", fake.post)
     monkeypatch.setattr("time.sleep", no_sleep)
     real_load = embeddings.load_cache
+    real_check = embeddings.check_cache_can_be_saved
     real_save = embeddings.save_cache
 
     def redirected(path: Path) -> Path:
@@ -217,10 +347,14 @@ def openai(
     def load(path: Path) -> dict[str, list[float]]:
         return real_load(redirected(path))
 
+    def check(path: Path) -> None:
+        real_check(redirected(path))
+
     def save(path: Path, cache: dict[str, list[float]]) -> None:
         real_save(redirected(path), cache)
 
     monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "check_cache_can_be_saved", check)
     monkeypatch.setattr(embeddings, "save_cache", save)
     monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     monkeypatch.setattr(check_leaks, "CACHE_PATH", cache_file)
@@ -302,11 +436,21 @@ def exit_status(code: object) -> int:
 
 
 @pytest.fixture
+def repository(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("repository")
+    (folder / "data").mkdir()
+    shutil.copy(ROOT / "main.py", folder)
+    shutil.copy(EVAL_FILE, folder / "data")
+    return folder
+
+
+@pytest.fixture
 def run_script(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
+    repository: Path,
 ) -> ScriptRunner:
     caplog.set_level(logging.DEBUG)
     monkeypatch.chdir(tmp_path)
@@ -315,8 +459,9 @@ def run_script(
         monkeypatch.setattr("sys.argv", [script, *arguments])
         caplog.clear()
         code = 0
+        folder = repository if script == "main.py" else ROOT
         try:
-            runpy.run_path(str(ROOT / script), run_name="__main__")
+            runpy.run_path(str(folder / script), run_name="__main__")
         except SystemExit as error:
             code = exit_status(error.code)
         captured = capsys.readouterr()

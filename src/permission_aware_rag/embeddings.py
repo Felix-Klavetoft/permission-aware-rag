@@ -4,9 +4,9 @@ import math
 import re
 import sys
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from typing import Annotated, cast
-lazy from collections.abc import Sequence
+lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
 
 import httpx
@@ -21,6 +21,11 @@ from pydantic import (
 )
 
 from permission_aware_rag.console import write_line
+from permission_aware_rag.files import (
+    check_can_be_replaced,
+    make_folder_if_missing,
+    make_new_file_beside,
+)
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
@@ -200,11 +205,39 @@ def load_cache(path: Path) -> Cache:
     return cache
 
 
+@contextmanager
+def _saving(path: Path) -> Generator[None]:
+    try:
+        yield
+    except OSError as error:
+        msg = f"cachen '{path}' kunde inte skrivas"
+        raise EmbeddingError(msg) from error
+
+
+@contextmanager
+def _unfinished_cache(path: Path, cache: Cache) -> Generator[Path]:
+    make_folder_if_missing(path.parent)
+    unfinished, file = make_new_file_beside(
+        path, lambda new: new.open("x", encoding="utf-8"),
+    )
+    try:
+        with file:
+            file.write(json.dumps(cache))
+        yield unfinished
+    except BaseException:
+        unfinished.unlink(missing_ok=True)
+        raise
+
+
+def check_cache_can_be_saved(path: Path) -> None:
+    with _saving(path), _unfinished_cache(path, {}) as unfinished:
+        check_can_be_replaced(path)
+        unfinished.unlink()
+
+
 def save_cache(path: Path, cache: Cache) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(path.name + ".tmp")
-    tmp_path.write_text(json.dumps(cache), encoding="utf-8")
-    tmp_path.replace(path)
+    with _unfinished_cache(path, cache) as unfinished:
+        unfinished.replace(path)
 
 
 def embed_with_cache(
@@ -223,6 +256,8 @@ def embed_with_cache(
             missing[key] = text
 
     missing_keys = list(missing)
+    if missing_keys:
+        check_cache_can_be_saved(cache_path)
     tokens = 0
     for start in range(0, len(missing_keys), batch_size):
         batch_keys = missing_keys[start : start + batch_size]
@@ -231,7 +266,8 @@ def embed_with_cache(
         )
         cache.update(zip(batch_keys, vectors, strict=True))
         tokens += batch_tokens
-        save_cache(cache_path, cache)
+        with _saving(cache_path):
+            save_cache(cache_path, cache)
 
     stats = {
         "hits": len(texts) - len(missing_keys),

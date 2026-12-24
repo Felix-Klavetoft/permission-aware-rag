@@ -1,9 +1,8 @@
-import errno
 import json
 import math
 import os
 from typing import Any
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -27,12 +26,13 @@ from tests.conftest import (
     DotenvKey,
     FakeOpenAI,
     ScriptRunner,
-    fill_the_disk_under_reports,
+    fill_the_disk,
     key_fragments_in,
     load_data,
     load_eval_data,
     no_sleep,
-    overlap_the_next_save_under_reports,
+    overlap_the_next_saves,
+    remove_write_permission,
 )
 
 pytestmark = pytest.mark.usefixtures("anthropic")
@@ -69,7 +69,7 @@ UNUSABLE_VECTORS: dict[str, object] = {
     "all-zeros": [0.0] * FAKE_DIMENSIONS,
 }
 REJECTED_KEY = "status 401, kod dold"
-CACHE_FILE = ROOT / ".cache" / "embeddings.json"
+UNWRITABLE_REPORT = "Filen 'reports/report.md' kunde inte skrivas.\n"
 
 CLEAN_REPORT = """# Rapport
 
@@ -186,47 +186,99 @@ def write_data(tmp_path: Path, data: dict[str, Any]) -> str:
 
 @pytest.mark.parametrize("suffix", ["", "/", "/."])
 def test_report_matches_the_committed_report(
-    run_script: ScriptRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    suffix: str,
+    run_script: ScriptRunner, repository: Path, suffix: str,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
     result = run_script("main.py", f"{DATA_FILE}{suffix}")
 
     assert result.code == 0
     assert result.out == committed + "\n"
-    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+    assert saved.read_text(encoding="utf-8") == committed
 
 
 def test_a_failed_write_leaves_only_the_last_report(
-    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    saved = tmp_path / "reports" / "report.md"
+    saved = repository / "reports" / "report.md"
     saved.parent.mkdir()
     saved.write_text("förra rapporten", encoding="utf-8")
-    fill_the_disk_under_reports(monkeypatch)
+    fill_the_disk(monkeypatch, saved.parent)
 
-    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
-        run_script(*MAIN)
+    result = run_script(*MAIN)
 
+    assert (result.code, result.err) == (1, UNWRITABLE_REPORT)
     assert saved.read_text(encoding="utf-8") == "förra rapporten"
     assert list(saved.parent.iterdir()) == [saved]
 
 
-def test_two_reports_at_the_same_time_both_succeed(
-    run_script: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.fixture
+def reports(repository: Path) -> Iterator[Path]:
+    folder = repository / "reports"
+    yield folder
+    for own_folder in (repository, folder):
+        if own_folder.exists():
+            own_folder.chmod(0o700)
+
+
+def folder_without_write_permission(reports: Path) -> None:
+    reports.mkdir()
+    remove_write_permission(reports)
+
+
+def folder_that_cannot_be_made(reports: Path) -> None:
+    remove_write_permission(reports.parent)
+
+
+def link_to_a_missing_folder(reports: Path) -> None:
+    reports.symlink_to(reports.with_name("missing"), target_is_directory=True)
+
+
+def file_as_the_folder(reports: Path) -> None:
+    reports.touch()
+
+
+def folder_as_the_report(reports: Path) -> None:
+    (reports / "report.md").mkdir(parents=True)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        folder_without_write_permission,
+        folder_that_cannot_be_made,
+        link_to_a_missing_folder,
+        file_as_the_folder,
+        folder_as_the_report,
+    ],
+)
+def test_a_report_that_cannot_be_saved_is_printed_and_exits_with_one(
+    run_script: ScriptRunner, reports: Path, spoil: Callable[[Path], None],
 ) -> None:
-    saved = tmp_path / "reports" / "report.md"
+    committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
+    spoil(reports)
+
+    result = run_script(*MAIN)
+
+    assert (result.code, result.out, result.err) == (
+        1,
+        committed + "\n",
+        UNWRITABLE_REPORT,
+    )
+
+
+def test_two_reports_at_the_same_time_both_succeed(
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
     codes: list[int] = []
 
     def other_run() -> None:
         codes.append(run_script(*MAIN).code)
 
-    overlap_the_next_save_under_reports(monkeypatch, other_run)
+    overlap_the_next_saves(monkeypatch, saved.parent, other_run)
     codes.append(run_script(*MAIN).code)
 
     assert codes == [0, 0]
@@ -611,11 +663,9 @@ def test_a_file_the_system_refuses_to_read_exits_with_one(
 
 
 def test_report_is_written_when_stdout_is_closed(
-    run_script: ScriptRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    run_script: ScriptRunner, repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    saved = repository / "reports" / "report.md"
     committed = (ROOT / "reports" / "report.md").read_text(encoding="utf-8")
 
     with monkeypatch.context() as closed:
@@ -623,7 +673,7 @@ def test_report_is_written_when_stdout_is_closed(
         result = run_script(*MAIN)
 
     assert result.code == 0
-    assert (tmp_path / "reports" / "report.md").read_text(encoding="utf-8") == committed
+    assert saved.read_text(encoding="utf-8") == committed
 
 
 def test_errors_go_to_stdout_when_stderr_is_closed(
@@ -943,7 +993,9 @@ def test_missing_or_unknown_arguments_exit_with_two(
     assert "error: " in result.err
 
 
-def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -> None:
+def test_embed_reports_cache_use(
+    openai: FakeOpenAI, run_script: ScriptRunner, repository: Path,
+) -> None:
     first = run_script(*MAIN, "embed")
     second = run_script(*MAIN, "embed")
 
@@ -960,7 +1012,8 @@ def test_embed_reports_cache_use(openai: FakeOpenAI, run_script: ScriptRunner) -
         "Nya embeddings: 0",
         "Tokens: 0",
     ]
-    assert first.out.splitlines()[6] == f"Cache: {CACHE_FILE}"
+    cache = repository / ".cache" / "embeddings.json"
+    assert first.out.splitlines()[6] == f"Cache: {cache}"
     assert len(openai.requests) == 3
     for run in (first, second):
         assert key_fragments_in(run.shown) == []
@@ -1336,6 +1389,7 @@ def cache_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
         stored.update(cache)
 
     monkeypatch.setattr(embeddings, "load_cache", load)
+    monkeypatch.setattr(embeddings, "check_cache_can_be_saved", paths.append)
     monkeypatch.setattr(embeddings, "save_cache", save)
     monkeypatch.setattr(embeddings, "EMBEDDING_DIMENSIONS", FAKE_DIMENSIONS)
     return paths
@@ -1346,13 +1400,44 @@ def test_the_cache_lives_in_the_repository_whatever_the_working_directory(
     cache_paths: list[Path],
     run_script: ScriptRunner,
     tmp_path: Path,
+    repository: Path,
     command: list[str],
 ) -> None:
+    run_script(*EMBED)
+    embedded = set(cache_paths)
+    cache_paths.clear()
+
+    result = run_script(*command)
+
+    folder = ROOT if command == CHECK_LEAKS else repository
+    assert result.code == 0
+    assert embedded == {repository / ".cache" / "embeddings.json"}
+    assert set(cache_paths) == {folder / ".cache" / "embeddings.json"}
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("openai")
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [(MAIN, "report.md"), (EVAL, "eval.md"), (EVAL_ANSWERS, "eval.md")],
+    ids=["report", "eval", "eval-answers"],
+)
+def test_reports_are_saved_in_the_repository_whatever_the_working_directory(
+    run_script: ScriptRunner,
+    tmp_path: Path,
+    repository: Path,
+    command: list[str],
+    name: str,
+) -> None:
+    unrelated = tmp_path / "reports" / name
+    unrelated.parent.mkdir()
+    unrelated.write_text("en annan rapport", encoding="utf-8")
     run_script(*EMBED)
 
     result = run_script(*command)
 
-    assert result.code == 0
-    assert set(cache_paths) == {CACHE_FILE}
-    written = [tmp_path / "reports"] if command in (EVAL, EVAL_ANSWERS) else []
-    assert list(tmp_path.iterdir()) == written
+    assert (result.code, result.err) == (0, "")
+    assert unrelated.read_text(encoding="utf-8") == "en annan rapport"
+    assert list(unrelated.parent.iterdir()) == [unrelated]
+    saved = (repository / "reports" / name).read_text(encoding="utf-8")
+    assert saved + "\n" == result.out

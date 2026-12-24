@@ -260,6 +260,8 @@ Only the name of the error is printed, because a proxy address can hold a passwo
 
 **Later:** since 2026-12-23 `answer` is at the top, above `retrieval`, `report` and `evaluation`, see "`ask` answers only with checked quotes" below.
 
+**Later:** since 2026-12-24 `files` is next to `models` and `console`, see "`embed` and `eval` check that they can save before the paid calls" below.
+
 ## 2026-12-19: A file that cannot be read gives a short error
 
 **Decision:** `load_json_file` in `main.py` catches every `OSError` from the file, not only `FileNotFoundError`, and then writes `Filen '<path>' kunde inte läsas.` to stderr with exit 1. A file that is not UTF-8 counts as invalid JSON.
@@ -467,6 +469,8 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 - A cache file that is a link to itself used to be replaced by `embed`. Now it stops every command that reads the cache.
 - A single broken user now stops `search`, `semantic` and `eval`, as a broken document already did. Before, they could answer anyway, for example when the fault concerned a user other than the one asking.
 
+**Later:** since 2026-12-24 `embed` also stops before any request when it finds that the cache cannot be saved, see "`embed` and `eval` check that they can save before the paid calls" below.
+
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
 
 **Later:** since 2026-12-24 those crashes are fixed and the list of known faults is removed, see "Wrong input stops before any request" below. `check_leaks.py` reads the users with `load_users`.
@@ -547,6 +551,8 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 - A document text that cannot be encoded, such as the JSON escape `"\ud800"`, gives `Ett dokument har tecken som inte går att skicka` and exit 1 before anything is sent, if any user may see the document. Before, it gave a traceback.
 
 **Remaining:** since 2026-12-24 a document ID that cannot be encoded also stops `eval --answers` before any request, see "Wrong input stops before any request" below. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
+
+**Later:** since 2026-12-24 a folder `reports` without write permission stops both modes before any request, and `eval` leaves the line breaks and the blank lines outside its section as they are. See "`embed` and `eval` check that they can save before the paid calls" below.
 
 **The run with a stubbed Claude:** on 2026-12-23 `embed`, `eval` and `eval --answers` were run against the real OpenAI in an isolated copy, with Claude stubbed. `eval` gave the same `reports/eval.md` as the one checked in. 100 of the 210 cases went on to the stub, which quoted every chunk it got. The shares were 0.864, 0.864 and 0.897. The last two are the same as in the row for `top_k` 3 and the threshold 0.50. With those vectors the share of answers that quote the target document cannot be higher than 0.864, because the document is sent to Claude only in those cases.
 
@@ -654,3 +660,57 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - Remove the status text in an httpx transport. Rejected, because httpcore writes its lines before the transport gets the answer.
 
 **Check:** `test_a_key_that_the_server_repeats_outside_the_body_is_not_shown` in `tests/test_key_handling.py` lets httpcore run on a fake network, with the key in five places in the answer, for both clients. Three mutants in `scripts/lock_mutants.sh` lock the two loggers and that the filter holds when the log is turned on by name.
+
+## 2026-12-24: `embed` and `eval` check that they can save before the paid calls
+
+**Decision:** `embed` checks that it can save the cache before the first request, and both modes of `eval` check that they can save `reports/eval.md`. If the check fails, the exit code is 1 and nothing is sent:
+
+| Command | Text on stderr |
+| --- | --- |
+| `embed` | `Embedding misslyckades: cachen '<path>' kunde inte skrivas` |
+| `eval` and `eval --answers` | `Filen 'reports/eval.md' kunde inte skrivas.` |
+
+`embed` makes the check only when a vector is missing. A full cache in a folder without write permission is still enough for it.
+
+**Why:** a file that was missing counted as a file that could be saved. When `.cache` or `reports` links to a missing folder, reading the file gives the same error as a missing file. `embed` then paid for one batch, and `eval --answers` for every call, before the save gave a traceback. A folder without write permission did the same.
+
+**What the check does:** it makes the unfinished file with the same function as the save, and then removes it instead of replacing the saved file. `eval` makes that file in a temporary folder, so its check also puts the file in `reports/` under a new name for a moment. The check also asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder.
+
+**The name of a new file:** `make_new_file_beside` in `files.py` makes the new file next to the saved one. Its name is the name of the saved file, a dot and three random characters, such as `embeddings.json.3fa`. That is as long as the earlier `embeddings.json.tmp`, so a save works in the same deep folders as before. The system refuses when the name is taken. The program then draws another name, a fixed number of times. After the replacement the name is free for another run, so the save does not delete it.
+
+**What the name does not prevent:** an exclusive create shows only that nobody has the file yet. If two callers of `save_cache` choose the names `v` and `v.3fa` in one folder, a save of `v` can draw the name of the other, in 1 of 4,096 draws. If the other cache is new and is saved at the same moment, it is lost, and `v` can get its vectors. Before, `v` and `v.tmp` could collide in that way on every save. The program itself has one cache, `embeddings.json`.
+
+**A hard link in the check of `eval`:** a hard link fails at a name that is taken, and `Path.replace` overwrites what is there. Where the link cannot be made, for example on exFAT, the check makes an ordinary file instead.
+
+**A new file for each save of the cache:** `save_cache` writes to a new file next to `embeddings.json`, through the handle that made it, and then replaces `embeddings.json`. Before, every save went through `embeddings.json.tmp`. A link or a file without write permission at that name could stop the save, and two `embed` at the same time took the file from each other. `eval` and the report already had a temporary folder for each save. An `embeddings.json.tmp` from an earlier version is no longer used. You can delete it.
+
+**A folder that is there:** `make_folder_if_missing` in `files.py` does not use `mkdir(exist_ok=True)`, which asks for the attributes of the folder. An access list on the parent can hide them in a new folder. The check then made the folder, and the first save after it failed.
+
+**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. A disk with too little space for the whole file passes the check too, because the check writes almost nothing. When the save fails after the check, it gives the same text and exit 1, but the calls before it are paid for. `embed` keeps the vectors that it had saved. `eval` has printed its shares.
+
+**The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
+
+**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing. If an access list denies delete on new files in the folder, each stopped run leaves what the check made there. An `embed` that is killed in the middle of a save leaves its unfinished file in `.cache/`. You can delete such files. Their names start with the name of the saved file.
+
+**Alternatives:**
+- One function that saves both files, through a new file next to each. Rejected, because an access list on `reports/` can deny delete on new files. That save then fails, and the save through a temporary folder works.
+- An ordinary file in the check of `eval` on every file system. Rejected, because an access list on `reports/` can deny delete on new files. The check then stops `eval`, and the save works.
+- The fixed name `embeddings.json.tmp`, with a check that opens that file. Rejected, because the check then changed what the save met. With `umask 200` and a link to a missing file at that name, the check made the file and the save could not open it.
+- A name of only random characters, as long as the real one. Rejected, because it can be the name of another cache in the folder. With `v` and `a` that was so in 256 of 4,096 draws.
+- A check that does not make the file in the same way as the save. Rejected, because the check and the save gave different answers. With `umask 200` it let `eval` pay for every call, and it stopped `embed` at an `embeddings.json.tmp` with mode 200, which the save could write to.
+- `os.access`. Rejected, because it says no to a file with mode 400, and the save can replace such a file.
+- A real save of the old text before the requests. Rejected, because it replaces the file also in a run that then fails.
+
+**Check:** `test_a_cache_that_cannot_be_saved_stops_embed_before_any_request` in `tests/test_embeddings.py` and `test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request` in `tests/test_eval_command.py` lock the text and that nothing is sent. `test_what_an_older_version_left_at_its_temporary_file_does_not_matter` and `test_two_saves_at_the_same_time_both_succeed` in `tests/test_embeddings.py` lock that each save of the cache has a file of its own. `test_embed_leaves_a_file_that_was_there` in the same file and `test_the_check_of_eval_leaves_a_file_that_was_there` in `tests/test_eval_command.py` lock that a file at a drawn name stays. `test_embed_leaves_the_caches_that_other_runs_save_meanwhile` in `tests/test_embeddings.py` locks that a save leaves caches with other names alone. `test_the_bytes_outside_its_own_section_stay_in_the_saved_file` in `tests/test_eval_command.py` compares the bytes, with LF and with CRLF. The mutant `eval-unwritable-saved-file-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
+
+## 2026-12-24: The reports are saved in the repository
+
+**Decision:** the report and both modes of `eval` save in the folder `reports/` next to `main.py`, whatever folder the program is started from. The cache and `data/eval.json` already followed `main.py`.
+
+**Why:** the path was relative to the working directory. A run from another folder that has a `reports/report.md` or a `reports/eval.md` of its own replaced the first and changed the second, with exit 0 and no message.
+
+**A failed save gives a short error:** if the report cannot be saved, it is still printed on stdout. Then `Filen 'reports/report.md' kunde inte skrivas.` goes to stderr and the exit code is 1. Before, it gave a traceback. The report sends nothing, so it needs no check in advance. `eval` gives the same text for `reports/eval.md`.
+
+**Behavior change:** a run from another folder no longer makes a `reports/` there. The place cannot be chosen.
+
+**Check:** `test_reports_are_saved_in_the_repository_whatever_the_working_directory` and `test_a_report_that_cannot_be_saved_is_printed_and_exits_with_one` in `tests/test_cli.py`. The tests run a copy of `main.py`, so that they do not write in the `reports/` that is checked in. The mutants `reports-in-working-directory` and `failed-save-exits-zero` in `scripts/lock_mutants.sh` lock the place and the exit code.

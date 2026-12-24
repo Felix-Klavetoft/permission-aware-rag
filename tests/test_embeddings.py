@@ -1,9 +1,12 @@
+import errno
 import hashlib
 import json
 import math
+import os
 import tempfile
+from itertools import count
 from pathlib import Path
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Callable, Iterator, Sequence
 
 import httpx
 import pytest
@@ -24,10 +27,21 @@ from tests.conftest import (
     API_KEY,
     FAKE_DIMENSIONS,
     NESTED_LISTS,
+    OCCUPANTS,
     FakeOpenAI,
     embedding_response,
     fake_vector,
+    fill_the_disk,
+    folder_that_puts_a_file_at_the_path_limit,
+    hide_attributes_of_folders,
     key_fragments_in,
+    look_at,
+    make_draws_repeat_one_name,
+    overlap_the_next_saves,
+    refuse_to_replace,
+    remove_write_permission,
+    umask,
+    watch_the_writes,
 )
 
 VECTOR = [1.0] * 1536
@@ -435,6 +449,268 @@ def test_a_folder_as_cache_stops_embed_before_any_request(
     assert openai.requests == []
 
 
+@pytest.fixture
+def cache_in_own_home(tmp_path: Path) -> Iterator[Path]:
+    home = tmp_path / "home"
+    home.mkdir()
+    yield home / ".cache" / "embeddings.json"
+    for folder in (home, home / ".cache"):
+        if folder.exists():
+            folder.chmod(0o700)
+
+
+def link_to_a_missing_folder(cache: Path) -> None:
+    missing = cache.parent.with_name("missing")
+    cache.parent.symlink_to(missing, target_is_directory=True)
+
+
+def folder_without_write_permission(cache: Path) -> None:
+    cache.parent.mkdir()
+    remove_write_permission(cache.parent)
+
+
+def folder_that_cannot_be_made(cache: Path) -> None:
+    remove_write_permission(cache.parent.parent)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        link_to_a_missing_folder,
+        folder_without_write_permission,
+        folder_that_cannot_be_made,
+    ],
+)
+def test_a_cache_that_cannot_be_saved_stops_embed_before_any_request(
+    openai: FakeOpenAI, cache_in_own_home: Path, spoil: Callable[[Path], None],
+) -> None:
+    spoil(cache_in_own_home)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
+
+    assert str(caught.value) == f"cachen '{cache_in_own_home}' kunde inte skrivas"
+    assert openai.requests == []
+
+
+def test_a_cache_the_system_refuses_to_replace_stops_embed_before_any_request(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    path.write_text("{}", encoding="utf-8")
+    refuse_to_replace(monkeypatch, path)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert openai.requests == []
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text(encoding="utf-8") == "{}"
+
+
+LEFTOVERS: dict[str, Callable[[Path], None]] = {
+    "folder": lambda path: path.mkdir(),
+    "read-only-file": lambda path: path.touch(0o400),
+    "write-only-file": lambda path: path.touch(0o200),
+    "link-to-a-missing-file": lambda path: path.symlink_to("missing"),
+    "link-to-a-missing-folder": lambda path: path.symlink_to("missing/file"),
+    "link-to-the-cache": lambda path: path.symlink_to("cache.json"),
+    "link-to-another-file": lambda path: path.symlink_to("someone-elses"),
+}
+
+
+@pytest.mark.parametrize("mask", [0o022, 0o200], ids=["umask-022", "umask-200"])
+@pytest.mark.parametrize("leave", LEFTOVERS.values(), ids=LEFTOVERS)
+def test_what_an_older_version_left_at_its_temporary_file_does_not_matter(
+    openai: FakeOpenAI, tmp_path: Path, leave: Callable[[Path], None], mask: int,
+) -> None:
+    path = tmp_path / "cache.json"
+    someone_elses = tmp_path / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
+    leave(tmp_path / "cache.json.tmp")
+
+    with umask(mask):
+        embed_with_cache(["a", "b"], API_KEY, cache_path=path, batch_size=1)
+
+    assert len(openai.requests) == 2
+    assert load_cache(path) == {cache_key(text): fake_vector(text) for text in "ab"}
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@pytest.mark.usefixtures("openai")
+def test_the_longest_path_that_a_save_of_the_cache_can_use_does_not_stop_embed(
+    tmp_path: Path,
+) -> None:
+    folder = folder_that_puts_a_file_at_the_path_limit(tmp_path, Path("cache.json.123"))
+    path = folder / "cache.json"
+
+    embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert load_cache(path) == {cache_key("a"): fake_vector("a")}
+
+
+def test_a_new_cache_folder_that_hides_its_attributes_does_not_stop_embed(
+    openai: FakeOpenAI, cache_in_own_home: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hide_attributes_of_folders(monkeypatch)
+
+    embed_with_cache(["a", "b"], API_KEY, cache_path=cache_in_own_home, batch_size=1)
+
+    assert len(openai.requests) == 2
+    assert len(load_cache(cache_in_own_home)) == 2
+
+
+def test_two_saves_at_the_same_time_both_succeed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    seen: list[object] = []
+
+    def other_save() -> None:
+        save_cache(path, {"other": VECTOR})
+        seen.append(load_cache(path))
+
+    overlap_the_next_saves(monkeypatch, tmp_path, other_save)
+    save_cache(path, {"own": VECTOR})
+    seen.append(load_cache(path))
+
+    assert seen == [{"other": VECTOR}, {"own": VECTOR}]
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("occupy", OCCUPANTS.values(), ids=OCCUPANTS)
+def test_embed_leaves_a_file_that_was_there(
+    openai: FakeOpenAI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    occupy: Callable[[Path], object],
+) -> None:
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    someone_elses = tmp_path / "someone-elses"
+    someone_elses.write_text("a note", encoding="utf-8")
+    occupy(make_draws_repeat_one_name(monkeypatch, folder / "v", times=1))
+    before = look_at(folder)
+
+    embed_with_cache(["a", "b"], API_KEY, cache_path=folder / "v", batch_size=1)
+
+    assert len(openai.requests) == 2
+    assert set(load_cache(folder / "v")) == {cache_key("a"), cache_key("b")}
+    after = look_at(folder)
+    del after["v"]
+    assert after == before
+    assert someone_elses.read_text(encoding="utf-8") == "a note"
+
+
+@pytest.mark.parametrize("other_saves_at", [1, 2], ids=["check", "save"])
+@pytest.mark.usefixtures("openai")
+def test_embed_leaves_the_caches_that_other_runs_save_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other_saves_at: int,
+) -> None:
+    others = {name: {name: FAKE_ONES} for name in "0123456789abcdef"}
+    writes = count(1)
+
+    def let_the_others_save() -> None:
+        if next(writes) == other_saves_at:
+            for name, cache in others.items():
+                save_cache(tmp_path / name, cache)
+
+    watch_the_writes(monkeypatch, tmp_path, let_the_others_save)
+
+    embed_with_cache(["a"], API_KEY, cache_path=tmp_path / "v")
+
+    own = {"v": {cache_key("a"): fake_vector("a")}}
+    saved = {path.name: load_cache(path) for path in tmp_path.iterdir()}
+    assert saved == others | own
+
+
+def test_an_unfinished_cache_is_not_at_the_name_of_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    seen: list[bool] = []
+    watch_the_writes(monkeypatch, tmp_path, lambda: seen.append(path.exists()))
+
+    save_cache(path, {"a": VECTOR})
+
+    assert seen == [False]
+
+
+def test_a_name_that_another_run_takes_after_the_save_stays_with_that_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replace = Path.replace
+    taken: list[Path] = []
+
+    def replace_and_let_another_run_take_the_name(self: Path, target: Path) -> Path:
+        replaced = replace(self, target)
+        self.write_text("another run", encoding="utf-8")
+        taken.append(self)
+        return replaced
+
+    monkeypatch.setattr(Path, "replace", replace_and_let_another_run_take_the_name)
+
+    save_cache(tmp_path / "cache.json", {"a": VECTOR})
+
+    assert [path.read_text(encoding="utf-8") for path in taken] == ["another run"]
+
+
+def test_a_save_that_fails_after_the_check_stops_embed_and_keeps_the_last_cache(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    first = json.dumps({cache_key("a"): fake_vector("a")})
+    fill_the_disk(monkeypatch, tmp_path, room=len(first))
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a", "b", "c"], API_KEY, cache_path=path, batch_size=1)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert len(openai.requests) == 2
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved == {cache_key("a"): fake_vector("a")}
+
+
+def test_a_full_disk_stops_embed_before_any_request_and_leaves_no_file(
+    openai: FakeOpenAI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "cache.json"
+    fill_the_disk(monkeypatch, tmp_path, room=1)
+
+    with pytest.raises(EmbeddingError) as caught:
+        embed_with_cache(["a"], API_KEY, cache_path=path)
+
+    assert str(caught.value) == f"cachen '{path}' kunde inte skrivas"
+    assert openai.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_first_request_that_fails_leaves_no_file(
+    openai: FakeOpenAI, tmp_path: Path,
+) -> None:
+    openai.responses.append(error_response(401, None))
+
+    with pytest.raises(EmbeddingError):
+        embed_with_cache(["a"], API_KEY, cache_path=tmp_path / "cache.json")
+
+    assert len(openai.requests) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_full_cache_in_a_folder_without_write_permission_is_enough_for_embed(
+    openai: FakeOpenAI, cache_in_own_home: Path,
+) -> None:
+    embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
+    openai.requests.clear()
+    remove_write_permission(cache_in_own_home.parent)
+
+    vectors, _stats = embed_with_cache(["a"], API_KEY, cache_path=cache_in_own_home)
+
+    assert vectors == [fake_vector("a")]
+    assert openai.requests == []
+
+
 def test_embed_with_cache_sends_each_new_text_once(
     openai: FakeOpenAI,
     tmp_path: Path,
@@ -504,32 +780,23 @@ def test_texts_are_sent_in_batches_of_32(openai: FakeOpenAI, tmp_path: Path) -> 
     assert [len(request["json"]["input"]) for request in openai.requests] == [32, 1]
 
 
-def test_an_interrupted_save_keeps_the_old_cache(
+def test_a_failed_save_keeps_the_old_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "cache.json"
     save_cache(path, {"old": VECTOR})
-    write_text = Path.write_text
+    fill_the_disk(monkeypatch, tmp_path)
 
-    def interrupted(self: Path, data: str, *_args: object, **_kwargs: object) -> int:
-        write_text(self, data[:5], encoding="utf-8")
-        raise InterruptedError
-
-    monkeypatch.setattr(Path, "write_text", interrupted)
-
-    with pytest.raises(InterruptedError):
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
         save_cache(path, {"new": [2.0]})
 
     monkeypatch.undo()
     assert load_cache(path) == {"old": VECTOR}
 
 
-@pytest.mark.parametrize("step", ["write_text", "replace"])
-def test_an_interrupted_save_leaves_its_file_only_next_to_the_cache(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    step: str,
+def test_an_unfinished_save_is_only_next_to_the_cache_and_does_not_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for folder in ("work", "home", "temp"):
         (tmp_path / folder).mkdir()
@@ -538,19 +805,32 @@ def test_an_interrupted_save_leaves_its_file_only_next_to_the_cache(
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
     cache_dir = tmp_path / "repo" / ".cache"
-    real = getattr(Path, step)
 
-    def interrupted(self: Path, *_args: object, **_kwargs: object) -> object:
-        if step == "write_text":
-            real(self, "{", encoding="utf-8")
+    def files() -> list[Path]:
+        return [path for path in tmp_path.rglob("*") if path.is_file()]
+
+    unfinished: list[Path] = []
+
+    def interrupted(_self: Path, _target: Path) -> Path:
+        unfinished.extend(files())
         raise InterruptedError
 
-    monkeypatch.setattr(Path, step, interrupted)
+    monkeypatch.setattr(Path, "replace", interrupted)
 
     with pytest.raises(InterruptedError):
         save_cache(cache_dir / "embeddings.json", {"a": [1.0]})
 
-    monkeypatch.undo()
-    written = [path for path in tmp_path.rglob("*") if path.is_file()]
-    assert written
-    assert {path.parent for path in written} == {cache_dir}
+    assert [path.parent for path in unfinished] == [cache_dir]
+    assert files() == []
+
+
+def test_the_saved_cache_gets_the_permissions_of_an_ordinary_new_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cache.json"
+    ordinary = tmp_path / "ordinary"
+    ordinary.touch()
+
+    save_cache(path, {"a": VECTOR})
+
+    assert path.stat().st_mode == ordinary.stat().st_mode

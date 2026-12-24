@@ -2,10 +2,11 @@ import argparse
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NoReturn, cast
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Generator, Iterable
 
 from dotenv import load_dotenv
 
@@ -34,6 +35,11 @@ from permission_aware_rag.evaluation import (
     may_see_target,
     with_section,
 )
+from permission_aware_rag.files import (
+    check_a_file_can_be_added_beside,
+    check_can_be_replaced,
+    make_folder_if_missing,
+)
 from permission_aware_rag.llm import LLMError, check_key
 from permission_aware_rag.models import (
     EvalCasesError,
@@ -59,6 +65,7 @@ lazy from permission_aware_rag.retrieval import Index
 
 CACHE_PATH = Path(__file__).parent / ".cache" / "embeddings.json"
 EVAL_FILE = Path(__file__).parent / "data" / "eval.json"
+REPORTS = Path(__file__).parent / "reports"
 
 
 def load_json_file(file_path: str) -> Data | None:
@@ -244,25 +251,48 @@ def _ask(data: Data, username: str, query: str) -> None:
     write_line(f"Tokens: {answer.input_tokens} in, {answer.output_tokens} ut")
 
 
-def _save_report(name: str, current_text: Callable[[], str]) -> None:
-    folder = Path("reports")
-    folder.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=folder) as own_folder:
-        unfinished = Path(own_folder) / name
+@contextmanager
+def _unfinished_report(
+    path: Path, current_text: Callable[[], str], newline: str | None = None,
+) -> Generator[Path]:
+    make_folder_if_missing(path.parent)
+    with TemporaryDirectory(dir=path.parent) as own_folder:
+        unfinished = Path(own_folder) / path.name
         written = None
         while written != (text := current_text()):
-            unfinished.write_text(text, encoding="utf-8")
+            unfinished.write_text(text, encoding="utf-8", newline=newline)
             written = text
-        unfinished.replace(folder / name)
+        yield unfinished
+
+
+def _save_report(
+    name: str, current_text: Callable[[], str], newline: str | None = None,
+) -> None:
+    path = REPORTS / name
+    try:
+        with _unfinished_report(path, current_text, newline) as unfinished:
+            unfinished.replace(path)
+    except OSError:
+        _fail(f"Filen 'reports/{name}' kunde inte skrivas.")
 
 
 def _saved_evaluation_or_exit() -> str:
     try:
-        return Path("reports/eval.md").read_text(encoding="utf-8")
+        return (REPORTS / "eval.md").read_text(encoding="utf-8", newline="")
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError):
         _fail("Filen 'reports/eval.md' kunde inte läsas.")
+
+
+def _check_evaluation_can_be_saved_or_exit() -> None:
+    path = REPORTS / "eval.md"
+    try:
+        with _unfinished_report(path, lambda: "") as unfinished:
+            check_a_file_can_be_added_beside(path, unfinished)
+            check_can_be_replaced(path)
+    except OSError:
+        _fail("Filen 'reports/eval.md' kunde inte skrivas.")
 
 
 def _eval_cases_or_exit(
@@ -320,6 +350,7 @@ def _eval(data: Data, *, answers: bool) -> None:
     try:
         cache = load_cache(CACHE_PATH)
         indexes = [_index_or_exit(chunks, groups, cache) for groups in groups_per_user]
+        _check_evaluation_can_be_saved_or_exit()
         query_vectors, _tokens = embed_texts(
             [case.query for case in cases], openai_key,
         )
@@ -360,7 +391,11 @@ def _eval(data: Data, *, answers: bool) -> None:
             len(cases), len(groups_per_user), answer_trials, *ASK_LIMITS,
         )
     write_text(with_section("", section))
-    _save_report("eval.md", lambda: with_section(_saved_evaluation_or_exit(), section))
+    _save_report(
+        "eval.md",
+        lambda: with_section(_saved_evaluation_or_exit(), section, os.linesep),
+        newline="",
+    )
 
 
 def _report(data: Data) -> None:

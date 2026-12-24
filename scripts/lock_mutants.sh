@@ -17,6 +17,7 @@ jobs="$(nproc 2>/dev/null || printf '4')"
 
 I=src/permission_aware_rag/__init__.py
 E=src/permission_aware_rag/embeddings.py
+F=src/permission_aware_rag/files.py
 L=src/permission_aware_rag/llm.py
 D=src/permission_aware_rag/models.py
 M=main.py
@@ -70,7 +71,8 @@ mutants=(
     "leak-check-cache-in-working-directory|$C|CACHE_PATH = Path(__file__).parent / \".cache\" / \"embeddings.json\"|CACHE_PATH = Path(\".cache\") / \"embeddings.json\""
     "semantic-cache-in-working-directory|$M|groups, load_cache(CACHE_PATH))|groups, load_cache(Path(\".cache/embeddings.json\")))"
     "eval-cache-in-working-directory|$M|cache = load_cache(CACHE_PATH)|cache = load_cache(Path(\".cache/embeddings.json\"))"
-    "temporary-cache-file-in-working-directory|$E|tmp_path = path.with_name(path.name + \".tmp\")|tmp_path = Path(path.name + \".tmp\")"
+    "reports-in-working-directory|$M|REPORTS = Path(__file__).parent / \"reports\"|REPORTS = Path(\"reports\")"
+    "temporary-cache-file-in-working-directory|$F|new = path.with_name(f\"{path.name}.{uuid4().hex[:3]}\")|new = Path(f\"{path.name}.{uuid4().hex[:3]}\")"
     "fail-exits-two|$M|    write_line(message, sys.stderr)|    write_line(message, sys.stderr)
     sys.exit(2)"
     "unreadable-file-exits-zero|$M|    if data is None:|    if data is None and not sys.exit(0):"
@@ -209,6 +211,10 @@ mutants=(
 
     searches"
     "eval-unreadable-saved-file-exits-zero|$M|        _fail(\"Filen 'reports/eval.md' kunde inte läsas.\")|        write_line(\"Filen 'reports/eval.md' kunde inte läsas.\", sys.stderr)
+        sys.exit(0)"
+    "eval-unwritable-saved-file-exits-zero|$M|        _fail(\"Filen 'reports/eval.md' kunde inte skrivas.\")|        write_line(\"Filen 'reports/eval.md' kunde inte skrivas.\", sys.stderr)
+        sys.exit(0)"
+    "failed-save-exits-zero|$M|        _fail(f\"Filen 'reports/{name}' kunde inte skrivas.\")|        write_line(f\"Filen 'reports/{name}' kunde inte skrivas.\", sys.stderr)
         sys.exit(0)"
     "eval-unsendable-document-exits-zero|$M|        _fail(\"Ett dokument har tecken som inte går att skicka\")|        write_line(\"Ett dokument har tecken som inte går att skicka\", sys.stderr)
         sys.exit(0)"
