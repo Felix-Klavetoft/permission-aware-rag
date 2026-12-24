@@ -244,6 +244,8 @@ Two behavior changes come with this. A key that starts with a space, or has one 
 
 **Later:** since 2026-12-23 `answer` is at the top, above `retrieval`, `report` and `evaluation`, see "`ask` answers only with checked quotes" below.
 
+**Later:** since 2026-12-24 `files` is next to `models` and `console`, see "`embed` and `eval` check that they can save before the paid calls" below.
+
 ## 2026-12-19: A file that cannot be read gives a short error
 
 **Decision:** `load_json_file` in `main.py` catches every `OSError` from the file, not only `FileNotFoundError`, and then writes `Filen '<path>' kunde inte läsas.` to stderr with exit 1. A file that is not UTF-8 counts as invalid JSON.
@@ -451,6 +453,8 @@ A user without `groups` has no groups, as before. The JSON reader cannot, for ex
 - A cache file that is a link to itself used to be replaced by `embed`. Now it stops every command that reads the cache.
 - A single broken user now stops `search`, `semantic` and `eval`, as a broken document already did. Before, they could answer anyway, for example when the fault concerned a user other than the one asking.
 
+**Later:** since 2026-12-24 `embed` also stops before any request when the cache cannot be saved, see "`embed` and `eval` check that they can save before the paid calls" below.
+
 **Remaining:** the report and `check_leaks.py` read the users from raw data and still give a traceback when they are broken. `check_leaks.py` also does so for a broken data file. Those crashes are listed as known faults in `tests/test_malformed_input.py`.
 
 **Check:** `test_malformed_input_gives_no_traceback` in `tests/test_malformed_input.py` runs every command with broken input. `test_invalid_users_exit_with_one` and `test_unreadable_file_exits_with_one` in `tests/test_cli.py` lock the text and the exit code, and `test_a_cache_that_cannot_be_opened_stops_a_command_before_any_request` in `tests/test_malformed_input.py` locks that nothing is sent when the cache is a folder or is in a folder without permissions. The mutant `invalid-users-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
@@ -530,6 +534,8 @@ An approved answer is an answer that `ask` would have printed. Rejected answers 
 
 **Remaining:** a document ID that cannot be encoded stops `eval --answers` only after the request to OpenAI. A folder `reports` without write permission gives a traceback in both modes, after the shares have been printed. It already did so in `eval`.
 
+**Later:** since 2026-12-24 such a folder stops both modes before any request, and `eval` leaves the line breaks and the blank lines outside its section as they are. See "`embed` and `eval` check that they can save before the paid calls" below.
+
 **The run with a stubbed Claude:** on 2026-12-23 `embed`, `eval` and `eval --answers` were run against the real OpenAI in an isolated copy, with Claude stubbed. `eval` gave the same `reports/eval.md` as the one checked in. 100 of the 210 cases went on to the stub, which quoted every chunk it got. The shares were 0.864, 0.864 and 0.897. The last two are the same as in the row for `top_k` 3 and the threshold 0.50. With those vectors the share of answers that quote the target document cannot be higher than 0.864, because the document is sent to Claude only in those cases.
 
 **The real Claude:** on 2026-12-23 `eval --answers` was run once against the real OpenAI and the real Claude, in an isolated copy. It wrote the section "Svar" in `reports/eval.md`. The run made 100 calls to Claude, and none of them was a retry. The shares come from these counts:
@@ -563,3 +569,33 @@ Most visible cases without an approved answer never reached Claude. The threshol
 - Remove the status text in an httpx transport. Rejected, because httpcore writes its lines before the transport gets the answer.
 
 **Check:** `test_a_key_that_the_server_repeats_outside_the_body_is_not_shown` in `tests/test_key_handling.py` lets httpcore run on a fake network, with the key in five places in the answer, for both clients. Three mutants in `scripts/lock_mutants.sh` lock the two loggers and that the filter holds when the log is turned on by name.
+
+## 2026-12-24: `embed` and `eval` check that they can save before the paid calls
+
+**Decision:** `embed` checks that it can save the cache before the first request, and both modes of `eval` check that they can save `reports/eval.md`. If the check fails, the exit code is 1 and nothing is sent:
+
+| Command | Text on stderr |
+| --- | --- |
+| `embed` | `Embedding misslyckades: cachen '<path>' kunde inte skrivas` |
+| `eval` and `eval --answers` | `Filen 'reports/eval.md' kunde inte skrivas.` |
+
+`embed` makes the check only when a vector is missing. A full cache in a folder without write permission is still enough for it.
+
+**Why:** a file that was missing counted as a file that could be saved. When `.cache` or `reports` links to a missing folder, reading the file gives the same error as a missing file. `embed` then paid for one batch, and `eval --answers` for every call, before the save gave a traceback. A folder without write permission did the same.
+
+**What the check does:** `check_replaceable` in `files.py` makes the folder, makes a temporary file in it and asks the system to replace the saved file with itself. On macOS that finds a file that is locked in Finder. `embed` also opens `embeddings.json.tmp`, if an interrupted run left one, and `eval` also makes a temporary folder in `reports/`. The two save functions need the same things.
+
+**What the check cannot see:** a disk that gets full, or a permission that is removed, after the check. The save then gives a traceback, as before.
+
+**The text around a section stays as it is:** `eval` replaces only the lines of its own section in `reports/eval.md`. Before, CRLF became LF, and extra blank lines around the section and at the start and end of the file were removed. So was a final line break. The new section gets the first line break in the file. A new file gets the line break of the system, as before.
+
+**Side effect:** a run that passes the check and then fails at a request leaves an empty `.cache/` or `reports/` if the folder was missing.
+
+**Alternatives:**
+- One function that saves both files. Rejected here, because an interrupted `embed` would then leave something else behind than it does today.
+- `os.access`. Rejected, because it says no to a file with mode 400, and the save can replace such a file.
+- A real save of the old text before the requests. Rejected, because it replaces the file also in a run that then fails.
+
+**Remaining:** the report still gives a traceback when it cannot save `reports/report.md`. It sends nothing.
+
+**Check:** `test_a_cache_that_cannot_be_saved_stops_embed_before_any_request` in `tests/test_embeddings.py` and `test_a_measurement_that_cannot_be_saved_stops_eval_before_any_request` in `tests/test_eval_command.py` lock the text and that nothing is sent. `test_the_bytes_outside_its_own_section_stay_in_the_saved_file` in `tests/test_eval_command.py` compares the bytes, with LF and with CRLF. The mutant `eval-unwritable-saved-file-exits-zero` in `scripts/lock_mutants.sh` locks the exit code.
