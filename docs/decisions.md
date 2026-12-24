@@ -22,7 +22,7 @@
 
 **ID and `count_by`:** `count_by` uses `"saknas"` as the default value when the requested field is missing, `None` or `""`. `find_duplicate_ids` counts the documents without an ID apart from those with the ID `saknas`, and lists `"saknas"` if more than one document has no ID. A single missing ID gets no entry of its own in the report.
 
-**Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it.
+**Modified date:** A missing `last_modified` is treated as invalid, because the date parsing fails and the check catches it. The report writes `saknas` for a date that is missing, `null` or an empty string.
 
 ## 2026-12-02: Report mode and search mode
 
@@ -580,6 +580,7 @@ Most visible cases without an approved answer never reached Claude. The threshol
 | | `check_leaks.py` | `FEL filen '.env' kunde inte läsas` |
 | `data/documents.json` is missing, cannot be read or is not JSON, or its documents or users are invalid | `check_leaks.py` | `FEL data/documents.json kunde inte läsas: <error>` |
 | Data that the report cannot count | the report | `Rapporten kunde inte skapas: <error>` |
+| A `company`, `last_modified` or `username` with too many nested lists or objects for Python to write as text, such as 50,000 | the report | `Rapporten kunde inte skapas: ett värde är för djupt nästlat` |
 | The finished report cannot be encoded | the report | `Rapporten kunde inte skapas: den har tecken som inte går att skriva som UTF-8` |
 
 `check_leaks.py` also takes only whole option names, as `eval` does.

@@ -324,6 +324,17 @@ def test_report_counts_an_empty_field_with_the_missing_ones(
     assert f"## {heading}\n- saknas: 3" in result.out.split("\n\n")
 
 
+@pytest.mark.parametrize("missing", ["", None])
+def test_report_lists_an_empty_date_as_missing(
+    run_script: ScriptRunner, tmp_path: Path, missing: str | None,
+) -> None:
+    file = write_data(tmp_path, with_document(last_modified=missing))
+
+    sections = run_script("main.py", file).out.split("\n\n")
+
+    assert "## Datum saknas eller är ogiltigt\n- DOC-001: saknas" in sections
+
+
 @pytest.mark.parametrize("second", [{"id": ""}, {"id": None}])
 def test_report_flags_documents_without_an_id_as_duplicates(
     run_script: ScriptRunner, tmp_path: Path, second: dict[str, object],
@@ -461,6 +472,40 @@ def test_data_the_report_cannot_read_exits_with_one(
 
     assert (result.code, result.out) == (1, "")
     assert result.err == f"Rapporten kunde inte skapas: {error}\n"
+    assert not (tmp_path / "reports").exists()
+
+
+def nested_lists(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+def lists_nested_almost_as_deep_as_json_can_read() -> str:
+    depth = 1000
+    try:
+        while True:
+            json.loads(nested_lists(depth))
+            depth += depth // 8
+    except RecursionError:
+        return nested_lists(depth * 3 // 4)
+
+
+@pytest.mark.parametrize("field", ["company", "last_modified", "username"])
+def test_a_value_nested_too_deep_for_the_report_exits_with_one(
+    run_script: ScriptRunner, tmp_path: Path, field: str,
+) -> None:
+    data = with_document(last_modified="last_modified") | {"company": "company"}
+    data["users"] = [{"username": "username", "groups": ["it"]}]
+    file = tmp_path / "documents.json"
+    nested = lists_nested_almost_as_deep_as_json_can_read()
+    text = json.dumps(data).replace(f'"{field}": "{field}"', f'"{field}": {nested}')
+    file.write_text(text, encoding="utf-8")
+
+    result = run_script("main.py", str(file))
+
+    assert nested in text
+    assert (result.code, result.out, result.err) == (
+        1, "", "Rapporten kunde inte skapas: ett värde är för djupt nästlat\n",
+    )
     assert not (tmp_path / "reports").exists()
 
 

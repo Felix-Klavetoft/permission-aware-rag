@@ -107,7 +107,7 @@ def find_duplicate_ids(documents: list[RawDocument]) -> list[object]:
 
 def find_invalid_dates(documents: list[RawDocument]) -> list[tuple[Any, Any]]:
     return [
-        (doc.get("id"), doc.get("last_modified"))
+        (doc.get("id"), _value_or_none(doc, "last_modified"))
         for doc in documents
         if not _is_iso_date(doc.get("last_modified"))
     ]

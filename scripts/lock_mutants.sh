@@ -98,6 +98,8 @@ mutants=(
         sys.exit(0)"
     "unreadable-report-data-exits-zero|$M|        _fail(f\"Rapporten kunde inte skapas: {error}\")|        write_line(f\"Rapporten kunde inte skapas: {error}\", sys.stderr)
         sys.exit(0)"
+    "too-deeply-nested-report-exits-zero|$M|        _fail(\"Rapporten kunde inte skapas: ett värde är för djupt nästlat\")|        write_line(\"Rapporten kunde inte skapas: ett värde är för djupt nästlat\", sys.stderr)
+        sys.exit(0)"
     "unencodable-report-exits-zero|$M|        _fail(
             \"Rapporten kunde|        sys.exit(0)
         _fail(

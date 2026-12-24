@@ -368,9 +368,11 @@ def _report(data: Data) -> None:
         check_report_data(data)
     except (ValueError, TypeError) as error:
         _fail(f"Rapporten kunde inte skapas: {error}")
-    text = "\n".join(build_report(data))
     try:
+        text = "\n".join(build_report(data))
         text.encode()
+    except RecursionError:
+        _fail("Rapporten kunde inte skapas: ett värde är för djupt nästlat")
     except UnicodeEncodeError:
         _fail(
             "Rapporten kunde inte skapas: den har tecken som inte går att skriva "
