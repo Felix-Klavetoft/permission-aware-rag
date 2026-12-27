@@ -420,7 +420,7 @@ def _report(data: Data) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Rapport och sökning i dokument. Utan kommando skrivs rapporten. "
-        "Den är för den som kör demot och nämner också dokument som ingen användare "
+        "Den är för administratören och nämner också dokument som ingen användare "
         "får se.",
     )
     parser.add_argument("file", help="sökväg till json-fil")
@@ -446,7 +446,7 @@ def _parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--query", required=True, help="fråga")
     eval_parser = subparsers.add_parser(
         "eval",
-        help="mät hämtningen med frågorna i data/eval.json, för den som kör demot",
+        help="mät hämtningen med frågorna i data/eval.json, för administratören",
         allow_abbrev=False,
     )
     eval_parser.add_argument(
