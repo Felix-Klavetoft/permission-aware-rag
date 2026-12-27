@@ -64,7 +64,7 @@ The design choices behind permission-aware-rag. Each section says what was chose
 
 **Why:** a question is compared with at most 90 vectors, which takes a few milliseconds.
 
-**Rejected:** numpy and a vector database, because the demo is too small to need them. In a database, the access filter must be a condition in the same query, so that it still runs before the ranking.
+**Rejected:** numpy and a vector database, because 90 vectors are too few to need them. In a database, the access filter must be a condition in the same query, so that it still runs before the ranking.
 
 ### Only `embed` sends documents to OpenAI
 

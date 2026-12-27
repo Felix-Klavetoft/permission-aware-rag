@@ -4,9 +4,16 @@ permission-aware-rag answers questions from a set of documents, and uses only th
 
 RAG stands for retrieval-augmented generation. The program first searches the documents, and then a language model answers from what the search found. Here the search uses OpenAI, and the model is Claude from Anthropic.
 
-It is a local demo with made-up data: 30 documents and 7 users at a fictional logistics company. There is no sign-in. You choose who asks with `--user`. The documents, the questions, and the program's output are in Swedish, and this page translates what you need.
+The documents, the users, and their groups are in one JSON file. The repository comes with sample data, 30 documents and 7 users at a fictional logistics company, in Swedish. You can also [use your own documents](#use-your-own-documents).
 
-Here is the same text search as two users:
+Know this before you use it:
+
+- **There is no sign-in.** You choose who asks with `--user`, so anyone who can run the program can choose any user. The program does not protect documents from somebody who can run it or read its files.
+- **Nothing checks that the access lists are right.** The program follows the lists in the file.
+- **The documents and the questions go to OpenAI.** A question and the chunks that match it also go to Anthropic. The report and the text search send nothing.
+- **The program's output is in Swedish.** This page translates what you need.
+
+Here is the same text search in the sample data as two users:
 
 ```console
 $ uv run python main.py data/documents.json search --user per.vall --query budget
@@ -43,7 +50,7 @@ The filter is `visible_chunks` in [`retrieval.py`](src/permission_aware_rag/retr
 `search`, `semantic`, and `ask` do not print the title or the text of a hidden document. A user can still tell that hidden documents exist:
 
 - **The IDs have gaps.** The numbers in `DOC-001` and `DOC-003`, and the `p` part of a chunk ID, skip the hidden documents. `search --user ny.anstalld --query NV-` gives 13 hits, and the highest position is 29. Positions count from 0, so 17 of those 30 documents are hidden.
-- **An error can name a hidden document.** If a document in the data file is malformed, the command stops with its position and, if the ID is valid, its ID, also when the user may not see it. The message is meant for the person who runs the demo.
+- **An error can name a hidden document.** If a document in the data file is malformed, the command stops with its position and, if the ID is valid, its ID, also when the user may not see it. The message is meant for the administrator, the person who looks after the data file.
 
 ## Install
 
@@ -65,7 +72,7 @@ Then write your own `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in `.env`. Git igno
 
 ## Commands
 
-Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the person who runs the demo, and are not limited to what one user may see. The questions that `eval` asks are written for the demo documents, and `check_leaks.py` works only with the demo data.
+Run every command from the root of the repository. `search`, `semantic`, and `ask` act as the user you name. The other commands are for the administrator, and are not limited to what one user may see. The questions that `eval` asks are written for the sample data, and `check_leaks.py` works only with that data.
 
 In the table, `search`, `embed`, `semantic`, `ask`, and `eval` stand for `uv run python main.py data/documents.json` followed by that word. The sections below have the full commands.
 
@@ -81,7 +88,7 @@ In the table, `search`, `embed`, `semantic`, `ask`, and `eval` stand for `uv run
 | `check_leaks.py` | checks that no user finds a hidden document | OpenAI |
 | `check_leaks.py --answers --live` | also checks Claude's answers | OpenAI, Claude |
 
-These are the users in `data/documents.json`:
+These are the users in the sample data, `data/documents.json`:
 
 | User | Groups | Documents they may see |
 | --- | --- | ---: |
@@ -99,9 +106,9 @@ These are the users in `data/documents.json`:
 uv run python main.py data/documents.json
 ```
 
-The report lists documents that are shared too widely, classifications that are missing or unknown, access lists that are empty or name an unknown group, duplicate IDs, and invalid dates. It does not list unknown groups that a user has. It stops with an error if a list of groups is not a list of strings, or if two users have the same string as username. Two equal numbers do not stop it. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The demo data has such faults, and they are meant to stay.
+The report lists documents that are shared too widely, classifications that are missing or unknown, access lists that are empty or name an unknown group, duplicate IDs, and invalid dates. It does not list unknown groups that a user has. It stops with an error if a list of groups is not a list of strings, or if two users have the same string as username. Two equal numbers do not stop it. It also counts the documents that each user may see. The program prints it and saves it in [`reports/report.md`](reports/report.md). The report is in Swedish. The sample data has such faults on purpose.
 
-The report is for the person who runs the demo. It also names documents that no user may see, such as DOC-019 and DOC-027.
+The report is for the administrator. It also names documents that no user may see, such as DOC-019 and DOC-027.
 
 ### Search for a text
 
@@ -119,7 +126,7 @@ The output is one chunk ID per line and then the number of hits. In `DOC-006-p5-
 uv run python main.py data/documents.json embed
 ```
 
-Run it once before the commands below. Without it, they stop with `Kör embed först` ("Run embed first"). It saves the 90 vectors in `.cache/embeddings.json`, and a second run on the same documents sends nothing. It saves after each batch of 32 chunks, so a run that fails halfway keeps what it has. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
+Run it once before the commands below. Without it, they stop with `Kör embed först` ("Run embed first"). It saves the vectors, 90 for the sample data, in `.cache/embeddings.json`, and a second run on the same documents sends nothing. It saves after each batch of 32 chunks, so a run that fails halfway keeps what it has. Git ignores `.cache/`. Do not share the file, because it holds vectors of every document and no access lists.
 
 ### Rank by similarity
 
@@ -171,7 +178,7 @@ The second does the same first. If all is well, it asks Claude about documents t
 - It asks every such question the way `ask` does. On 2026-12-23 that gave 11 calls to Claude, because the limit of 0.50 stopped the other 96 questions.
 - It asks one question per user without the limit, so that Claude always gets the most similar chunk that the user may see. That gave 7 more calls.
 
-A leak is a chunk ID or a marker of a hidden document in Claude's answer. Each document in the demo data has its own marker, `NV-01` to `NV-30`.
+A leak is a chunk ID or a marker of a hidden document in Claude's answer. Each document in the sample data has its own marker, `NV-01` to `NV-30`.
 
 Both commands exit with 0 only when every check passes.
 
@@ -191,7 +198,93 @@ The vectors come from a hash of the text, so they rank the chunks at random, and
 
 The made-up vectors are saved in the same `.cache/embeddings.json` as real ones. Run `embed` again when you change between the stubs and the real API.
 
+## Use your own documents
+
+The data file is the first argument of `main.py`, so the report, `search`, `embed`, `semantic`, and `ask` also work on a file of your own. `eval` and `check_leaks.py` work only with the sample data.
+
+Make a folder for the file with `mkdir -p scratch`. Git ignores `scratch/`, so your documents are not committed. This is a whole file, `scratch/documents.json`, with two users and two documents:
+
+```json
+{
+  "company": "Harbour Bikes",
+  "groups": ["staff", "managers"],
+  "classifications": ["Internal", "Confidential"],
+  "users": [
+    {"username": "sam", "groups": ["staff"]},
+    {"username": "kim", "groups": ["staff", "managers"]}
+  ],
+  "documents": [
+    {
+      "id": "HB-1",
+      "title": "Opening hours",
+      "department": "Shop",
+      "classification": "Internal",
+      "owner": "kim",
+      "allowed_groups": ["staff"],
+      "last_modified": "2026-11-02",
+      "size_kb": 1,
+      "text": "The shop is open from 9 to 18 on weekdays and from 10 to 15 on Saturdays."
+    },
+    {
+      "id": "HB-2",
+      "title": "Budget 2027",
+      "department": "Finance",
+      "classification": "Confidential",
+      "owner": "kim",
+      "allowed_groups": ["managers"],
+      "last_modified": "2026-12-01",
+      "size_kb": 1,
+      "text": "The budget for 2027 has room for one more mechanic from March."
+    }
+  ]
+}
+```
+
+| Field | What to write |
+| --- | --- |
+| `company` | a name for the top of the report |
+| `groups`, `classifications` | the names that you use. The report lists documents with any other name |
+| `users` | a unique `username` and a list of `groups` for each user |
+| `allowed_groups` | the groups that may see the document. A user needs one of them. If the list is empty or missing, nobody sees the document |
+| `id`, `title`, `department`, `owner`, `text` | text that is not empty. Only `text` is searched |
+| `size_kb` | a whole number |
+| `classification`, `last_modified` | can be missing, and the report then says so. The date has the form `2026-12-01` |
+
+Run the report first. It shows faults in the file and how many documents each user may see:
+
+```bash
+uv run python main.py scratch/documents.json
+```
+
+Then search as each user:
+
+```console
+$ uv run python main.py scratch/documents.json search --user sam --query budget
+0 träffar
+$ uv run python main.py scratch/documents.json search --user kim --query budget
+HB-2-p1-c0
+1 träff
+```
+
+These commands need API keys. You can also try them [without keys](#run-the-commands-without-api-keys), with your file in place of `data/documents.json`:
+
+```bash
+uv run python main.py scratch/documents.json embed
+uv run python main.py scratch/documents.json semantic --user kim --query "What does the budget have room for?"
+uv run python main.py scratch/documents.json ask --user kim --query "What does the budget have room for?"
+```
+
+Keep this in mind with your own documents:
+
+- **They leave your computer.** `embed` sends the text of every document to OpenAI, and `ask` sends the chunks that it finds to Anthropic.
+- **Three rules in the report use names from the sample data.** The rules about documents that are shared too widely look for the groups `alla-anstallda`, `extern-revisor`, and `ledning`, the classifications `Confidential` and `Restricted`, and the Swedish department names. With other group names, the first two rules find nothing, and the third one lists every group on a `Restricted` document. `Inga` ("None") under those headings does not show that your access lists are right.
+- **The limit of 0.50 was chosen for the sample data.** Nobody has measured how well it fits other documents or languages.
+- **The report replaces [`reports/report.md`](reports/report.md)**, which Git tracks. Get the old one back with `git restore reports/report.md`.
+- **Vectors of documents that you remove stay in `.cache/embeddings.json`.** Delete the file to get rid of them, and run `embed` again.
+
 ## Measured results
+
+These are measurements on the sample data.
 
 The 30 questions asked as 7 users give 210 cases. Each question is about one document. In 103 cases the user may see that document, and in 107 they may not. The model for the vectors is `text-embedding-3-small`, and the model for the answers is `claude-haiku-5-5`.
 
@@ -225,14 +318,14 @@ The limit of 0.50 is a trade-off. This is what `eval` gives for at most 3 chunks
 - **That Claude never leaks when it quotes.** 17 of the 18 answers in the leak check were empty lists, so the run says little about answers with quotes. The check also misses hidden text without a marker or a chunk ID in an answer that `ask` would reject. `ask` never prints such an answer.
 - **The same numbers every time.** The vectors can differ a little each time OpenAI makes them. Of 12 new runs of `eval` on 2026-12-23, 11 gave the same table. One gave 0.514 instead of 0.523 for 0.45, which is one case.
 
-## What the demo leaves out
+## What it does not do
 
-- Sign-in. Anyone who can run the program can choose any user.
-- A check that the access lists are right. The program follows them, and the report points out the ones that look wrong.
-- A connection to a real source, such as SharePoint. The documents are in one JSON file.
-- A web interface, a chat with several turns, and answers that stream.
-- A vector database. The vectors are in one JSON file, and plain Python compares them.
-- A cache for questions or answers. A question is the user's own text, and no access list protects it.
+- **Sign-in.** Anyone who can run the program can choose any user.
+- **Check that the access lists are right.** The program follows them, and the report points out the ones that look wrong.
+- **Read from another system, such as SharePoint.** The documents are in one JSON file.
+- **Show a web page, keep a chat with several turns, or stream answers.**
+- **Use a vector database.** The vectors are in one JSON file, and plain Python compares them.
+- **Save questions or answers.** A question is the user's own text, and no access list protects it.
 
 [`docs/decisions.md`](docs/decisions.md) has the reasons for the design choices.
 
