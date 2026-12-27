@@ -6,13 +6,6 @@ RAG stands for retrieval-augmented generation. The program first searches the do
 
 The documents, the users, and their groups are in one JSON file. The repository comes with sample data, 30 documents and 7 users at a fictional logistics company, in Swedish. You can also [use your own documents](#use-your-own-documents).
 
-Know this before you use it:
-
-- **There is no sign-in.** You choose who asks with `--user`, so anyone who can run the program can choose any user. The program does not protect documents from somebody who can run it or read its files.
-- **Nothing checks that the access lists are right.** The program follows the lists in the file.
-- **The documents and the questions go to OpenAI.** A question and the chunks that match it also go to Anthropic. The report and the text search send nothing.
-- **The program's output is in Swedish.** This page translates what you need.
-
 Here is the same text search in the sample data as two users:
 
 ```console
@@ -27,6 +20,13 @@ $ uv run python main.py data/documents.json search --user ny.anstalld --query bu
 ```
 
 `träffar` means hits. `per.vall` is in the management group and may see the budget draft and the board minutes. `ny.anstalld` is a new employee and may see neither.
+
+Know this before you use it:
+
+- **There is no sign-in.** You choose who asks with `--user`, so anyone who can run the program can choose any user. The program does not protect documents from somebody who can run it or read its files.
+- **Nothing checks that the access lists are right.** The program follows the lists in the file.
+- **The documents and the questions go to OpenAI.** A question and the chunks that match it also go to Anthropic. The report and the text search send nothing.
+- **The program's output is in Swedish.** This page translates what you need.
 
 ## How a question is answered
 
